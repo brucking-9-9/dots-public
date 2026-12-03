@@ -59,8 +59,10 @@ while :; do
     prev=$best; prx=$rx; ptx=$tx; pts=$now
     if [ -d /sys/class/net/$best/wireless ]; then
       while read -r n _ _ lvl _; do [ "\${n%:}" = "$best" ] && { dbm=\${lvl%.*}; break; }; done < <(tail -n +3 /proc/net/wireless)
-      # no sed on the unit PATH: pick the active row and keep the leading digits of "5180 MHz"
-      while IFS=: read -r a fr _; do [ "$a" = yes ] && { fr=\${fr%%[^0-9]*}; [ -n "$fr" ] && freq=$fr; break; }; done < <(nmcli -t -f ACTIVE,FREQ dev wifi 2>/dev/null)
+      # no sed on the unit PATH: pick the active row and keep the leading digits of "5180 MHz".
+      # --rescan no: by default "dev wifi list" starts a scan whenever NM's AP list is
+      # over 30 s old, i.e. this 10 s loop took the radio off-channel every ~30 s
+      while IFS=: read -r a fr _; do [ "$a" = yes ] && { fr=\${fr%%[^0-9]*}; [ -n "$fr" ] && freq=$fr; break; }; done < <(nmcli -t -f ACTIVE,FREQ dev wifi list --rescan no 2>/dev/null)
     fi
   fi
   echo "{\\"iface\\":\\"$best\\",\\"up\\":$up,\\"down\\":$down,\\"freq\\":$freq,\\"dbm\\":$dbm}"

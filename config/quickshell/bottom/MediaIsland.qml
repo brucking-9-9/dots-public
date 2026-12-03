@@ -40,7 +40,9 @@ Item {
                             width: 3
                             height: 2 + 12 * (Media.level(Math.floor(index * Media.levels.length / 24)) / 100)
                             opacity: Media.barsActive ? 1 : 0.35
-                            Behavior on height { NumberAnimation { duration: 50 } }
+                            // no Behavior on height: cava already smooths (monstercat,
+                            // noise_reduction) and a 50 ms tween per 33 ms frame never
+                            // settled, doubling the redraws to 60 fps
                             Rectangle { anchors.fill: parent; anchors.margins: -2; color: Theme.cyan; opacity: 0.3; radius: 2 }
                             Rectangle { anchors.fill: parent; color: Theme.cyan }
                         }
@@ -77,15 +79,27 @@ Item {
                         font.pixelSize: Theme.fontSize
 
                         readonly property bool overflow: implicitWidth > box.maxW
+                        // One pass when the track changes and one on each hover, then
+                        // rest at the start. Looping it forever redrew the whole bar
+                        // surface at 60 fps for half of every cycle, all day.
+                        function scroll() {
+                            if (overflow) scroller.restart();
+                            else { scroller.stop(); x = 0; }
+                        }
+                        onTextChanged: scroll()
+                        Connections {
+                            target: island
+                            function onHoveredChanged() { if (island.hovered) title.scroll(); }
+                        }
                         SequentialAnimation on x {
-                            running: title.overflow && island.visible
-                            loops: Animation.Infinite
+                            id: scroller
+                            running: false
                             PauseAnimation { duration: 1800 }
                             NumberAnimation { to: box.maxW - title.implicitWidth; duration: Math.max(800, (title.implicitWidth - box.maxW) * 28) }
                             PauseAnimation { duration: 1500 }
                             NumberAnimation { to: 0; duration: 350; easing.type: Easing.InOutQuad }
                         }
-                        onOverflowChanged: if (!overflow) x = 0
+                        onOverflowChanged: scroll()
                     }
                 }
             }
@@ -99,7 +113,7 @@ Item {
             NeonText {
                 anchors.verticalCenter: parent.verticalCenter
                 text: Audio.muted ? "\u{f0581}" : (Audio.volume < 0.34 ? "\u{f057f}" : Audio.volume < 0.67 ? "\u{f0580}" : "\u{f057e}")   // nf-md volume glyphs by escape
-                color: Audio.muted ? Theme.pink : (vh.hovered ? Theme.fg : Theme.cyan)
+                color: Audio.muted ? Theme.alert : (vh.hovered ? Theme.fg : Theme.cyan)
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize + 2
                 glow: Audio.muted ? 0.6 : 0.35
@@ -122,7 +136,7 @@ Item {
             NeonText {
                 anchors.verticalCenter: parent.verticalCenter
                 text: Audio.micMuted ? "\u{f036d}" : "\u{f036c}"   // nf-md microphone glyphs by escape
-                color: Audio.micMuted ? Theme.pink : (mh.hovered ? Theme.fg : Theme.green)
+                color: Audio.micMuted ? Theme.alert : (mh.hovered ? Theme.fg : Theme.green)
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize + 2
                 glow: Audio.micMuted ? 0.6 : 0.35

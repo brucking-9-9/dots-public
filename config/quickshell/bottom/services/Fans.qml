@@ -28,12 +28,21 @@ Singleton {
         want = Math.max(0, Math.min(100, Math.round((shown + d) / 5) * 5));
         push.restart();
     }
+    // a set()/nudge() still waiting for the wheel to settle counts as manual:
+    // `manual` only turns true when the push fires, 350 ms later
+    readonly property bool pending: push.running
     function toggle() {
         if (quiet) return;
+        const on = manual || pending;
         push.stop();
-        Niri.spawn(manual ? ["fan", "auto"] : ["fan", String(shown)]);
-        manual = !manual;   // optimistic; the next sample corrects it
+        Niri.spawn(on ? ["fan", "auto"] : ["fan", String(shown)]);
+        manual = !on;   // optimistic; the next sample corrects it
         want = -1;
+    }
+    // back to t2fanrd, also cancelling a push that hasn't fired yet
+    function auto() {
+        if (quiet || !(manual || pending)) return;
+        toggle();
     }
     readonly property bool atMax: !quiet && (manual || want >= 0) && shown === 100
     // the mini glyph's click: max ↔ auto
@@ -56,6 +65,8 @@ Singleton {
         running: true
         command: ["bash", "-c", `
 s=/sys/bus/acpi/devices/APP0001:00
+# the pause is read -t on a pipe nothing writes to (as in Osd.qml): no sleep fork every 2 s
+exec {fd}<> <(:)
 while :; do
   read -r i1 < $s/fan1_input; read -r i2 < $s/fan2_input
   read -r mn < $s/fan1_min; read -r mx < $s/fan1_max
@@ -64,7 +75,7 @@ while :; do
   [ -d /run/quiet-mode ] && q=1
   [ "$pct" -lt 0 ] && pct=$(( (i1 - mn) * 100 / (mx - mn) ))
   echo "$i1 $i2 $pct $man $q"
-  sleep 2
+  read -t 2 -u "$fd" _
 done`]
         stdout: SplitParser {
             onRead: line => {

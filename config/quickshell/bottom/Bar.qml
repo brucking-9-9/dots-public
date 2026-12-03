@@ -16,6 +16,15 @@ import "services"
 //   ▬▬ ▬ kitty hx firefox    ▁▃▅▇ artist — title [vol] 42% [mic] 80%    4500K │ 23:02 │ ✉2
 //   > _ ▬▬ ▬ 1:kitty● 2:hx 3:firefox●       ⬡ │ ☼⌒☾ 6500K night·auto │ 23:02:17 │ ✉ 2
 //
+// A small nixin island sits left of the sys island (NixinIsland.qml: pending
+// changes, outdated packages; click = nixin-gui), always mini like the media
+// one: up while there is something to do (Nixin.attention), otherwise tucked
+// below the edge until its spot is hovered. Its room stays reserved either way.
+// The Extra island sits left of it (ExtraIsland.qml: today's demos,
+// unreviewed marks; click = the review wizard's tab), and the lanes island left
+// of that (LanesIsland.qml: branches on mbp13 ready to apply, while it is
+// connected); both sink and rise the same way (Extra.attention, Lanes.attention).
+//
 // Only `mask` decides what is clickable: the islands, the media zone, and
 // whatever popup is up. Mod+B expands all with the prompt focused and locks
 // them until Esc. Mod+D "summons" the launcher alone: the apps island slides
@@ -70,6 +79,11 @@ PanelWindow {
     readonly property bool sysHover: sys.hovered || strip.hovered || notifs.hovered || ctl.hovered
 
     readonly property bool mediaPlaying: Media.player !== null && Media.player.isPlaying
+    // nixin island risen: something to do, hovered (its spot or itself), or Mod+B
+    readonly property bool nixOpen: nix.visible && !summoned && (Nixin.attention || nixHot.hovered || nix.hovered || allLocked)
+    // the Extra and lanes islands: the same, on their own attention + hot spots
+    readonly property bool demOpen: dem.visible && !summoned && (Extra.attention || demHot.hovered || dem.hovered || allLocked)
+    readonly property bool lanesOpen: lanes.visible && !summoned && (Lanes.attention || lanesHot.hovered || lanes.hovered || allLocked)
     readonly property bool appsLock: allLocked || summoned || wantKeyboard || launcher.hasText || menuOpen
     readonly property bool sysLock: allLocked || stripOpen || notifOpen || ctlOpen
 
@@ -86,9 +100,13 @@ PanelWindow {
     onMediaHoverChanged: mediaHover ? (mediaTimer.stop(), mediaShown = true) : mediaTimer.restart()
     Timer { id: mediaTimer; interval: 350; onTriggered: if (!bar.allLocked) bar.mediaShown = false }
 
+    // the nixin, Extra and lanes islands ride on the sys island's left edge; nixW = their room
+    readonly property real nixW: (nix.visible ? nix.width + 8 : 0) + (dem.visible ? dem.width + 8 : 0)
+        + (lanes.visible ? lanes.width + 8 : 0)
+    readonly property real rightX: lanes.visible ? lanes.x : dem.visible ? dem.x : nix.visible ? nix.x : sys.x   // left edge of the right-hand islands
     // media must slide first if the unfolded island would reach it
     readonly property bool appsPushesMedia: !summoned && media.visible && apps.x + apps.expandedWidth + 12 > media.centredX
-    readonly property bool sysPushesMedia: media.visible && root.width - Theme.sideMargin - sys.expandedWidth - 12 < media.centredX + media.width
+    readonly property bool sysPushesMedia: media.visible && root.width - Theme.sideMargin - sys.expandedWidth - nixW - 12 < media.centredX + media.width
     onAppsOpenChanged: {
         if (appsOpen) { appsFolding = false; if (appsPushesMedia && !appsExpanded) appsDelay.restart(); else appsExpanded = true; }
         else { appsDelay.stop(); if (appsExpanded) { appsFolding = true; appsFoldTimer.restart(); } appsExpanded = false; }
@@ -192,11 +210,22 @@ PanelWindow {
             ctlOpen = true;
         }
     }
+    // Open the control panel on a named page (the top bar's network and
+    // Bluetooth icons, `call bar page <name>`); a second call for the page
+    // already showing closes it.
+    function openCtl(name) {
+        const i = ctl.pageIndex(name);
+        if (i < 0) return;
+        if (ctlOpen && ctl.page === i) { ctlOpen = false; return; }
+        ctl.page = i;
+        if (!ctlOpen) toggleCtl();
+    }
+    function netSection(s) { const i = ctl.pageIndex("internet"); if (!ctlOpen || ctl.page !== i) openCtl("internet"); ctl.netSection(s); }
     function escapeKey() {
         if (menuOpen) menuOpen = false;
         else if (stripOpen) { Wallpapers.restore(); stripOpen = false; }
         else if (notifOpen) notifOpen = false;
-        else if (ctlOpen) ctlOpen = false;
+        else if (ctlOpen) { if (!ctl.back()) ctlOpen = false; }
         else closeAll();
     }
     function doMenu(op) {
@@ -221,7 +250,13 @@ PanelWindow {
         item: fullMask ? root : null
         regions: [
             Region { item: apps },
-            Region { item: bar.summoned ? null : sys }, Region { item: media.visible && !bar.summoned ? media : null },
+            Region { item: bar.summoned ? null : sys }, Region { item: nix.visible && !bar.summoned ? nix : null },
+            Region { item: nix.visible && !bar.summoned ? nixHot : null },
+            Region { item: dem.visible && !bar.summoned ? dem : null },
+            Region { item: dem.visible && !bar.summoned ? demHot : null },
+            Region { item: lanes.visible && !bar.summoned ? lanes : null },
+            Region { item: lanes.visible && !bar.summoned ? lanesHot : null },
+            Region { item: media.visible && !bar.summoned ? media : null },
             Region { item: media.visible && !bar.summoned ? mediaHot : null },
             Region { item: cardHit }, Region { item: bar.menuOpen ? menu : null },
             Region { item: bar.resultsOpen ? results : null },
@@ -261,14 +296,14 @@ PanelWindow {
             y: root.height - height
             // leave room for the media island (which slides aside) and the sys island
             width: bar.summoned ? implicitWidth
-                 : Math.min(implicitWidth, sys.x - (media.visible ? media.width + 12 : 0) - 12 - Theme.sideMargin)
+                 : Math.min(implicitWidth, bar.rightX - (media.visible ? media.width + 12 : 0) - 12 - Theme.sideMargin)
             clip: true
 
             Launcher {
                 id: launcher
                 expanded: bar.appsExpanded
                 outputName: bar.screen ? bar.screen.name : ""
-                maxWidth: bar.summoned ? Theme.launcherMaxW : (media.visible ? media.x : sys.x) - 30 - Theme.sideMargin - 2 * Theme.panelPad
+                maxWidth: bar.summoned ? Theme.launcherMaxW : (media.visible ? media.x : bar.rightX) - 30 - Theme.sideMargin - 2 * Theme.panelPad
                 anchors.verticalCenter: parent.verticalCenter
                 onEscapePressed: bar.escapeKey()
                 onLaunched: bar.closeAll()
@@ -308,7 +343,8 @@ PanelWindow {
             x: {
                 let x = centredX;
                 if (bar.appsAside) x = Math.max(x, apps.x + apps.expandedWidth + 12);
-                if (bar.sysAside) x = Math.min(x, root.width - Theme.sideMargin - sys.expandedWidth - 12 - width);
+                if (bar.sysAside) x = Math.min(x, root.width - Theme.sideMargin - sys.expandedWidth - bar.nixW - 12 - width);
+                else x = Math.min(x, bar.rightX - 12 - width);
                 return Math.round(x);
             }
             y: bar.mediaOpen ? root.height - height : root.height - 3
@@ -360,7 +396,18 @@ PanelWindow {
                             HoverHandler { id: dh }
                             TapHandler { onTapped: Wallpapers.toggleDark() }
                         }
-                        NeonText {   // nixos-rebuild switch: `nixos-switch` (quickshell-bottom.nix); sudo asks for Touch ID, then SwitchHud slides down from the top
+                        NeonText {   // clip on screen: playing (lit) or still; a click overrides the by-power default, like the strip's "▶ play"
+                            visible: Wallpapers.video(Wallpapers.current)
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "\u25b6"
+                            color: ph.hovered ? Theme.fg : Wallpapers.videoPlays ? Theme.purple : Theme.dim2
+                            font.family: Theme.font
+                            font.pixelSize: 14
+                            glow: Wallpapers.videoPlays || ph.hovered ? 0.8 : 0
+                            HoverHandler { id: ph }
+                            TapHandler { onTapped: Wallpapers.toggleVideo() }
+                        }
+                        NeonText {   // nixos-rebuild switch: `nixos-switch` (quickshell-bottom.nix). Click: build first, SwitchHud shows what changes with Switch / Cancel; Shift+click: straight to sudo (Touch ID), as before
                             anchors.verticalCenter: parent.verticalCenter
                             text: "\u{f1105}"
                             color: sw.hovered ? Theme.fg : Theme.cyan
@@ -368,9 +415,10 @@ PanelWindow {
                             font.pixelSize: 16
                             glow: sw.hovered ? 0.9 : 0.4
                             HoverHandler { id: sw }
-                            TapHandler { onTapped: Switch.start() }
+                            TapHandler { acceptedModifiers: Qt.NoModifier; onTapped: Switch.start(false) }
+                            TapHandler { acceptedModifiers: Qt.ShiftModifier; onTapped: Switch.start(true) }
                         }
-                        NeonText {   // night light + fans panel (ControlPanel)
+                        NeonText {   // control panel: night light, fans, desk, internet, Bluetooth (ControlPanel)
                             anchors.verticalCenter: parent.verticalCenter
                             text: "\u{f062e}"
                             color: bar.ctlOpen || th.hovered ? Theme.fg : Theme.purple
@@ -379,6 +427,15 @@ PanelWindow {
                             glow: bar.ctlOpen || th.hovered ? 0.9 : 0.4
                             HoverHandler { id: th }
                             TapHandler { onTapped: bar.toggleCtl() }
+                        }
+                        NeonText {   // G305 battery (Sys: hidpp_battery_*), only while the mouse is on; alert when low
+                            visible: Sys.mousePresent
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "\u{f037d} " + (Sys.mousePct >= 0 ? Sys.mousePct + "%" : Sys.mouseLevel)
+                            color: Sys.mouseLow ? Theme.alert : Sys.mousePct >= 0 && Sys.mousePct <= 30 ? Theme.yellow : Theme.dim2
+                            font.family: Theme.font
+                            font.pixelSize: Theme.fontSize
+                            glow: Sys.mouseLow ? 0.8 : 0
                         }
                         Rectangle { width: 1; height: 22; color: Theme.sel; anchors.verticalCenter: parent.verticalCenter }
                     }
@@ -409,10 +466,14 @@ PanelWindow {
                 Rectangle { width: 1; height: bar.sysExpanded ? 22 : 14; color: Theme.sel; anchors.verticalCenter: parent.verticalCenter; Behavior on height { NumberAnimation { duration: Theme.unfoldMs } } }
                 Clock { id: clock; mini: !bar.sysExpanded; anchors.verticalCenter: parent.verticalCenter }
                 Rectangle { width: 1; height: bar.sysExpanded ? 22 : 14; color: Theme.sel; anchors.verticalCenter: parent.verticalCenter; Behavior on height { NumberAnimation { duration: Theme.unfoldMs } } }
-                NeonText {   // pending notifications; right-click = do-not-disturb, middle = mute chime
+                // pending notifications; right-click = do-not-disturb (against quiet hours until
+                // their next turn), middle = mute chime. Glyph: bell-off = dnd by hand, bell-sleep =
+                // quiet hours, bell-ring = quiet hours switched off tonight
+                NeonText {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: (Notif.dnd ? "\u{f009b}" : "\u{f039f}") + (Notif.pending > 0 ? " " + Notif.pending : "") + (Notif.silent ? " \u{f075f}" : "")
-                    color: Notif.dnd ? Theme.dim : (Notif.pending > 0 ? Theme.pink : (nh.hovered ? Theme.fg : Theme.dim2))
+                    text: (Notif.dndMode === "on" ? "\u{f009b}" : Notif.dnd ? "\u{f00a0}"
+                           : Notif.dndMode === "off" ? "\u{f009e}" : "\u{f039f}") + (Notif.pending > 0 ? " " + Notif.pending : "") + (Notif.silent ? " \u{f075f}" : "")
+                    color: Notif.dnd ? Theme.dim : (Notif.pending > 0 ? Theme.alert : (nh.hovered ? Theme.fg : Theme.dim2))
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize + 1
                     glow: Notif.pending > 0 && !Notif.dnd ? 0.8 : 0
@@ -422,6 +483,79 @@ PanelWindow {
                     TapHandler { acceptedButtons: Qt.MiddleButton; onTapped: Notif.toggleSilent() }
                 }
             }
+        }
+
+        // ── nixin island (left of sys, mini; NixinIsland.qml) ────────────
+        // Present once nixin-state has written its summary (home/modules/tools/nixin.nix);
+        // up while something is pending/outdated/errored, else tucked just below
+        // the edge until the hot zone under it is hovered (same as the media island).
+        Item {
+            id: nixHot
+            x: nix.x; width: nix.width
+            y: root.height - Theme.miniH; height: Theme.miniH
+            HoverHandler { id: nixHotHover }
+            readonly property bool hovered: nixHotHover.hovered
+        }
+        Island {
+            id: nix
+            expanded: false
+            visible: Nixin.ok
+            x: sys.x - 8 - width
+            y: bar.nixOpen ? root.height - height : root.height - 3
+            opacity: bar.nixOpen ? 1 : 0
+            Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+            Behavior on opacity { NumberAnimation { duration: 180 } }
+
+            NixinIsland { anchors.verticalCenter: parent.verticalCenter }
+        }
+
+        // ── Extra island (left of nixin, mini; ExtraIsland.qml) ─
+        // Present once `extra status --json` answers (nixos: tools/extra.nix);
+        // a status error still shows it, with the warning glyph. Up while there
+        // are demos today / marks to tag / a warning, else tucked below the edge
+        // until its hot zone is hovered (same as the nixin island).
+        Item {
+            id: demHot
+            x: dem.x; width: dem.width
+            y: root.height - Theme.miniH; height: Theme.miniH
+            HoverHandler { id: demHotHover }
+            readonly property bool hovered: demHotHover.hovered
+        }
+        Island {
+            id: dem
+            expanded: false
+            visible: Extra.ok || Extra.error !== ""
+            x: (nix.visible ? nix.x : sys.x) - 8 - width
+            y: bar.demOpen ? root.height - height : root.height - 3
+            opacity: bar.demOpen ? 1 : 0
+            Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+            Behavior on opacity { NumberAnimation { duration: 180 } }
+
+            ExtraIsland { anchors.verticalCenter: parent.verticalCenter }
+        }
+
+        // ── lanes island (left of Extra, mini; LanesIsland.qml) ─────────
+        // Present while companion-feed has mbp13's lanes (services/Lanes.qml);
+        // up while a lane is ready or has commits, else tucked below the edge
+        // until its hot zone is hovered (same as the nixin island).
+        Item {
+            id: lanesHot
+            x: lanes.x; width: lanes.width
+            y: root.height - Theme.miniH; height: Theme.miniH
+            HoverHandler { id: lanesHotHover }
+            readonly property bool hovered: lanesHotHover.hovered
+        }
+        Island {
+            id: lanes
+            expanded: false
+            visible: Lanes.ok
+            x: (dem.visible ? dem.x : nix.visible ? nix.x : sys.x) - 8 - width
+            y: bar.lanesOpen ? root.height - height : root.height - 3
+            opacity: bar.lanesOpen ? 1 : 0
+            Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+            Behavior on opacity { NumberAnimation { duration: 180 } }
+
+            LanesIsland { anchors.verticalCenter: parent.verticalCenter }
         }
 
         // ── popups above the islands ─────────────────────────────────────
@@ -482,6 +616,7 @@ PanelWindow {
         ControlPanel {
             id: ctl
             open: bar.ctlOpen
+            onDoneKeys: root.forceActiveFocus()   // Esc goes back to the bar after the Wi-Fi password field
             x: Math.max(Theme.sideMargin, sys.x + sys.width - width)
             y: open ? sys.y - height - 8 : sys.y - height + 6
             Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }

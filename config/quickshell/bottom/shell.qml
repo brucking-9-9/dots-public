@@ -47,6 +47,12 @@ ShellRoot {
         OsdHud {}
     }
 
+    // the top bar's network / Bluetooth icons open the control panel on their screen's bar
+    Connections {
+        target: TopUi
+        function onControlsRequested(name, screen) { shell.eachBar(b => { if (b.screen && screen && b.screen.name === screen.name) b.openCtl(name); }); }
+    }
+
     IpcHandler {
         target: "bar"
         function open(): void { shell.eachBar(b => b.openAll()); }
@@ -59,7 +65,7 @@ ShellRoot {
         function accentinfo(): string {
             return (Theme.follow ? "on" : "off") + (Theme.accentOk ? "" : " (no palette)")
                 + " ring=" + Theme.accent + " text=" + Theme.accentText + " hi=" + Theme.accentHi + " dim=" + Theme.accentDim
-                + " 2=" + Theme.accent2 + " 2text=" + Theme.accent2Text;
+                + " 2=" + Theme.accent2 + " 2text=" + Theme.accent2Text + " 3=" + Theme.accent3;
         }
         // Dynamic wallpaper pairs: fake a phase (day|dusk|night), force a member (dark|light),
         // `toggle` = the ◑ chip, `auto` = back to the schedule
@@ -71,9 +77,19 @@ ShellRoot {
             default:       Wallpapers.phaseOverride = what;
             }
         }
+        // nixin island: fake "something to do" (due) / all clear (clear), `auto` = the real numbers
+        function nixin(what: string): void { Nixin.attentionOverride = what === "auto" ? "" : what; }
+        // the Extra and lanes islands: the same (due|clear|auto)
+        function extra(what: string): void { Extra.attentionOverride = what === "auto" ? "" : what; }
+        function lanes(what: string): void { Lanes.attentionOverride = what === "auto" ? "" : what; }
         function notifs(): void { shell.eachBar(b => b.toggleNotifs()); }
-        function controls(): void { shell.eachBar(b => b.toggleCtl()); }   // night light + fans panel
-        // niri binds Mod+Shift+N to `dnd`; `silent` mutes the chime
+        function controls(): void { shell.eachBar(b => b.toggleCtl()); }   // the sys island's control panel
+        // the same panel on one page: lighting | system | desk | internet | bluetooth
+        function page(name: string): void { shell.eachBar(b => b.openCtl(name)); }
+        // open (or fold, with "") a section of the internet page: wifi | tail | nets
+        function net(section: string): void { shell.eachBar(b => b.netSection(section)); }
+        // niri binds Mod+Shift+N to `dnd` (flips it against quiet hours until
+        // their next turn); `silent` mutes the chime
         function dnd(): void { Notif.toggleDnd(); }
         function silent(): void { Notif.toggleSilent(); }
         // scripts: fire the newest open notification's first action / dismiss everything
@@ -91,7 +107,11 @@ ShellRoot {
         function state(): string {
             const b = bars.instances[0];
             return JSON.stringify({ apps: b.appsOpen, media: b.mediaOpen, sys: b.sysOpen, notifs: b.notifOpen, strip: b.stripOpen, locked: b.allLocked, summoned: b.summoned, pending: b.pendingCount,
-                barsActive: Media.barsActive, playing: Media.player ? Media.player.isPlaying : null, levels: Media.levels.length });
+                barsActive: Media.barsActive, playing: Media.player ? Media.player.isPlaying : null, levels: Media.levels.length,
+                nixin: { open: b.nixOpen, attention: Nixin.attention, commits: Nixin.commits, files: Nixin.files, outdated: Nixin.outdated, switchDue: Nixin.switchDue },
+                extra: { open: b.demOpen, attention: Extra.attention, today: Extra.today, marks: Extra.marks, warn: Extra.warn },
+                lanes: { open: b.lanesOpen, attention: Lanes.attention, ready: Lanes.ready.length, commits: Lanes.commits },
+                dnd: Notif.dnd, dndMode: Notif.dndMode, dndNote: Notif.dndNote, popups: Notif.popups.length });
         }
     }
 
@@ -103,6 +123,8 @@ ShellRoot {
         function left(): void { for (const t of tops.instances) t.toggleLeft(); }
         function right(): void { for (const t of tops.instances) t.toggleRight(); }
         function clock(): void { for (const t of tops.instances) t.toggleClock(); }
+        // edge-to-edge auto-hide on/off (TopBar.edgeHidden); returns the new state
+        function autohide(): string { let on = false; for (const t of tops.instances) { t.autoHide = !t.autoHide; on = t.autoHide; } return on ? "on" : "off"; }
     }
 
     // `qs ipc -c bottom call night set 3000` / `night auto` / `night get`

@@ -10,6 +10,14 @@ Singleton {
 
     property var workspaces: []
     property var windows: []
+    // id of the most recently focused TILED window: focusing a floating one
+    // (PiP, a floating kitty) leaves it alone, so the top bar's edge-to-edge
+    // auto-hide keeps following the window underneath
+    property var lastTiledId: null
+    onWindowsChanged: {
+        const w = windows.find(w => w.is_focused);
+        if (w && !w.is_floating && w.id !== lastTiledId) lastTiledId = w.id;
+    }
 
     readonly property string focusedAppId: {
         const w = windows.find(w => w.is_focused);
@@ -137,6 +145,12 @@ Singleton {
         } else if (ev.WindowUrgencyChanged) {
             const e = ev.WindowUrgencyChanged;
             windows = windows.map(w => w.id === e.id ? Object.assign({}, w, { is_urgent: e.urgent }) : w);
+        } else if (ev.WindowLayoutsChanged) {
+            // [[id, layout], ...] on resize / maximize (the top bar's
+            // edge-maximized auto-hide reads layout.tile_size)
+            const changes = {};
+            for (const c of ev.WindowLayoutsChanged.changes) changes[c[0]] = c[1];
+            windows = windows.map(w => w.id in changes ? Object.assign({}, w, { layout: changes[w.id] }) : w);
         }
     }
 }

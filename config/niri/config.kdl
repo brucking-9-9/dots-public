@@ -5,6 +5,12 @@
 spawn-at-startup "@POLKIT_GNOME@/libexec/polkit-gnome-authentication-agent-1"
 spawn-at-startup "nm-applet"
 
+// Graphical sudo prompt for `sudo -A` (nixin's GUI/TUI apply, bar scripts);
+// the path is substituted in wm/niri.nix.
+environment {
+  SUDO_ASKPASS "@SUDO_ASKPASS@"
+}
+
 // The bottom bar's wallpaper strip writes the chosen image to
 // ~/.local/state/wallpaper/current; the awww service's wallpaper-apply
 // shows it (falling back to ~/Pictures/Wallpapers/wallpaper.png).
@@ -24,8 +30,9 @@ output "DP-2" {
 }
 prefer-no-csd
 
-// Xwayland: use the pinned xwayland-satellite build from wm/niri.nix (Steam
-// dropdown fix, see the comment there). Path substituted at build time.
+// Xwayland: nixpkgs' xwayland-satellite (path substituted at build time by
+// wm/niri.nix). 0.8.3+ has the override-redirect focus fix (upstream #494) that
+// keeps Steam's main-client dropdowns open; it was a pinned commit until then.
 xwayland-satellite {
   path "@XWAYLAND_SATELLITE@/bin/xwayland-satellite"
 }
@@ -82,6 +89,22 @@ window-rule {
   open-floating true
 }
 
+// Firefox is solid (no glass/blur since 2026-11-19, home/themes/firefox/).
+// Any new Firefox rule: match on app-id. FlexFox's layout hotkeys
+// (UserChrome Toggle Extended) prefix main-window titles with invisible
+// characters, so title="^…" only stays safe for separate windows like PiP.
+//
+// Pseudo-fullscreen: Firefox windows open maximized to the screen edges.
+// Firefox sees "maximized", not "fullscreen", so FlexFox stays in normal
+// mode and its Ctrl+Shift+1-4 layout hotkeys keep working (in real F11 /
+// Mod+Shift+F fullscreen FlexFox ignores them). Ctrl+Shift+4 = the
+// fullscreen look; Mod+Ctrl+F toggles the edge-maximize off/on.
+window-rule {
+  match app-id=r#"firefox$"#
+  exclude app-id=r#"firefox$"# title="^Picture-in-Picture$"
+  open-maximized-to-edges true
+}
+
 // Small utility popups (polkit prompt, volume mixer) should float
 // rather than get pulled into the scrolling column layout.
 window-rule {
@@ -127,10 +150,10 @@ window-rule {
   match app-id=r#"^spotify-viz$"#
   open-floating true
   default-floating-position x=16 y=16 relative-to="top-left"
-  // ~72x12 kitty cells at this output's scale; the catch-all rule below
+  // ~72x16 kitty cells at this output's scale; the catch-all rule below
   // would otherwise force 800x720 on it
   default-column-width { fixed 700; }
-  default-window-height { fixed 252; }
+  default-window-height { fixed 336; }
 }
 
 // Follow-wallpaper accent (bar's ◐ chip): `wallpaper-accent` (quickshell-bottom.nix)
@@ -166,6 +189,14 @@ binds {
   Mod+Return  { spawn "kitty"; }
   // Spotify mini player overlay (kitten panel; terminal/spotify-player.nix) — toggles
   Mod+M { spawn "spotify-mini"; }
+  // the RK-S70's M2 key opens the same popup. The board sends F13, F14, F16,
+  // F17 for M1, M2, M4, M5, which xkb names XF86Tools, XF86Launch5, XF86Launch7,
+  // XF86Launch8 (M3 sends Scroll Lock, for a TF2 bind); M1 (XF86Tools)
+  // stays free, it only steps the keyboard's lighting (rk-s70-ripple). The
+  // board's music-note key is XF86Tools as well, so rk-s70-ripple opens the
+  // popup for it by key code; XF86AudioMedia is for other keyboards.
+  XF86Launch5    { spawn "spotify-mini"; }
+  XF86AudioMedia { spawn "spotify-mini"; }
   Mod+Shift+M { spawn "spotify-mini" "--kill"; }
   // zellij must run inside a terminal — spawning the bare shell gave it no
   // tty, so this launches kitty and hands it the zellij attach command.
@@ -331,6 +362,9 @@ binds {
   Mod+Tab { focus-workspace-previous; }
 
   // Column / window management
+  // pseudo-fullscreen: fill the screen edge to edge without telling the app
+  // it's fullscreen (Firefox opens this way, see the window rules)
+  Mod+Ctrl+F { maximize-window-to-edges; }
   Mod+Comma  { consume-window-into-column; }
   Mod+Period { expel-window-from-column; }
 

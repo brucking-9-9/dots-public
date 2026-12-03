@@ -45,7 +45,7 @@ Item {
             Text {
                 anchors.left: parent.left
                 text: Notif.live.length + " open · " + Notif.history.length + " past"
-                      + (Notif.dnd ? " · dnd" : "") + (Notif.silent ? " · muted" : "")
+                      + (Notif.dndNote ? " · " + Notif.dndNote : "") + (Notif.silent ? " · muted" : "")
                 color: Theme.pink
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize - 1

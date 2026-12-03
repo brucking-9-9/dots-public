@@ -17,6 +17,10 @@ Singleton {
     property var menuHandle: null      // QsMenuHandle (tray)
     property var menuStack: []         // parent handles while inside a submenu
 
+    // a top-bar icon asks for the bottom bar's control panel on a page (shell.qml forwards it)
+    signal controlsRequested(string name, var screen)
+    function openControls(name, screen) { tipItem = null; pendingItem = null; controlsRequested(name, screen); }
+
     function hoverIn(item) { pendingItem = item; delay.restart(); }
     function hoverOut(item) {
         if (pendingItem === item) { pendingItem = null; delay.stop(); }

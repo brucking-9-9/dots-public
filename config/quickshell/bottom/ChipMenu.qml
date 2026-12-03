@@ -35,7 +35,7 @@ Item {
                     : modelData === "kill" ? "kill -9"
                     : "pin"
                 readonly property bool danger: modelData === "kill"
-                color: h.hovered ? (danger ? Theme.pink : Theme.cyan) : (danger ? Theme.dim2 : Theme.fg)
+                color: h.hovered ? (danger ? Theme.alert : Theme.cyan) : (danger ? Theme.dim2 : Theme.fg)
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize
                 leftPadding: 6; rightPadding: 6; topPadding: 2; bottomPadding: 2

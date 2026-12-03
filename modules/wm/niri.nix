@@ -1,42 +1,27 @@
 # ── Niri compositor ───────────────────────────────────────────────────────
 # The raw config lives at ../../config/niri/config.kdl. It contains two
 # placeholders — @POLKIT_GNOME@ (${pkgs.polkit_gnome}) and
-# @XWAYLAND_SATELLITE@ (the pinned build below) — because Nix string
+# @XWAYLAND_SATELLITE@ (${pkgs.xwayland-satellite}) — because Nix string
 # interpolation can't happen inside a plain file on disk, so they're
 # substituted back in here at build time.
+# A third placeholder, @SUDO_ASKPASS@, points the session at a graphical sudo
+# prompt (fuzzel's password box; Touch ID answers first, like every sudo here).
+# `sudo -A` uses it where there is no terminal: nixin's GUI/TUI apply (its Sudo
+# backend runs `sudo -A -v` when SUDO_ASKPASS is set, 2026-11-04), scripts
+# started from the bar. Plain sudo in a terminal is unchanged.
 { config, lib, pkgs, ... }:
 let
-  # xwayland-satellite 0.8.2 (nixpkgs, since the 2026-09-06 flake update)
-  # regressed override-redirect popups: it hands X11 focus back to the
-  # parent ~50 ms after a menu maps, so CEF/Steam's main-client dropdowns
-  # close instantly (the Friends/chat dropdowns are in-page, so they
-  # survive). Upstream fix is PR #494 (issues #468/#489), merged
-  # 2026-09-09, not in any tagged release yet. Pin to that commit; drop
-  # this override (and the path block in config.kdl) once nixpkgs ships a
-  # release containing it.
-  xwayland-satellite-fixed = pkgs.xwayland-satellite.overrideAttrs (old: rec {
-    version = "0.8.2-unstable-2026-09-09";
-    src = pkgs.fetchFromGitHub {
-      owner = "Supreeeme";
-      repo = "xwayland-satellite";
-      rev = "add2795134593faafce60e404a0a75df68e9ee0c";
-      hash = "sha256-0TxfMgqW0/BLD4M942c5DCKYrtPvzsPJwvdcco4LQUM=";
-    };
-    # Cargo.lock changed since v0.8.2, so the vendored deps need a new hash.
-    cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
-      inherit src;
-      hash = "sha256-s1gl9eR6Mt2QLrhfcowstPFjzwE/lz4PJhJzWYHoIHg=";
-    };
-  });
+  sudoAskpass = pkgs.writeShellScript "sudo-askpass" ''
+    export WAYLAND_DISPLAY=''${WAYLAND_DISPLAY:-wayland-1} XDG_RUNTIME_DIR=''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+    exec ${pkgs.fuzzel}/bin/fuzzel --dmenu --password --lines 0 --prompt "sudo  "
+  '';
 in
 {
-  # Also on the user PATH, ahead of the system copy, so `xwayland-satellite
-  # --version` and anything else that spawns it by name get the same build.
-  home.packages = [ xwayland-satellite-fixed ];
-
   home.file.".config/niri/config.kdl".text =
     lib.replaceStrings
-      [ "@POLKIT_GNOME@" "@XWAYLAND_SATELLITE@" ]
-      [ "${pkgs.polkit_gnome}" "${xwayland-satellite-fixed}" ]
+      [ "@POLKIT_GNOME@" "@XWAYLAND_SATELLITE@" "@SUDO_ASKPASS@" ]
+      [ "${pkgs.polkit_gnome}" "${pkgs.xwayland-satellite}" "${sudoAskpass}" ]
       (builtins.readFile ../../config/niri/config.kdl);
+  # shells too (hm-session-vars), so `sudo -A` and nixin in a terminal find it
+  home.sessionVariables.SUDO_ASKPASS = "${sudoAskpass}";
 }

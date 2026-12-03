@@ -6,18 +6,25 @@ import Quickshell.Io
 // Palette = kitty "cyberpunk" (source of truth per the rice skill); the
 // same hexes live in waybar/colors/colors.css.
 //
-// Optional "follow wallpaper" accent (Oct 2026): when `follow` is on, `cyan`
-// and `pink` become tones of the wallpaper's dominant hue and of matugen's
-// tertiary hue for it (Material tonal ladder: same hue+chroma, perceptual
-// tone; tone 70 ≈ 8.5:1 on bg for every hue). The colours come from
-// ~/.local/state/wallpaper/accent-colors.json, written by the
-// `wallpaper-accent` script (quickshell-bottom.nix) on every pick and on
-// toggle; the same script feeds niri's focus ring (tone 60) through an
-// included kdl. Tokens: accentText (70, → cyan) · accent (60, ring/glow) ·
-// accent2 (60, → pink) · accent2Text (70). accentHi (90) and accentDim (35)
-// are read from the file and exported, but nothing uses them yet beyond the
-// `accentinfo` IPC (hover stays Theme.fg, fills Theme.sel). Everything else
-// (bg, purple, yellow, kitty, waybar, …) stays fixed.
+// Optional "follow wallpaper" accent (Oct 2026; three accents since Nov
+// 2026): when `follow` is on, `cyan`, `pink` and `purple` become tones of the
+// wallpaper's dominant hue and of two hue rotations of it (Material tonal
+// ladder: same hue+chroma, perceptual tone, so a tone has the same contrast on
+// bg for every hue). The rotations are checked against famously bad pairs
+// (red/green, red/blue), colour-blind confusion, and the fixed status
+// colours and greys below; the three sit at different tones (80/60/70) so
+// they stay apart by lightness too. All of it is wallpaper-accent-derive.py
+// (modules/bar), run by the `wallpaper-accent` script (quickshell-bottom.nix)
+// on every pick and on toggle; it writes
+// ~/.local/state/wallpaper/accent-colors.json (its `notes` say why a
+// candidate was rejected), and the script feeds niri's focus ring (tone 60)
+// through an included kdl. Tokens: accentText (80, → cyan) · accent (60,
+// ring/glow) · accent2 (60, → pink) · accent2Text (70) · accent3 (70, →
+// purple). accentHi (90) and accentDim (35) are read from the file and
+// exported, but nothing uses them yet beyond the `accentinfo` IPC (hover stays
+// Theme.fg, fills Theme.sel). Everything else (bg, dim, alert, yellow, green,
+// orange, the top bar's warning colours, kitty, …) stays fixed; the top bar's
+// decoration (topBlue, the calendar's today + week numbers) follows.
 // Toggle: the ◐ chip in the wallpaper strip or `qs ipc -c bottom call bar accent`;
 // persisted in ~/.local/state/wallpaper/accent.json.
 Singleton {
@@ -26,15 +33,15 @@ Singleton {
     readonly property string stateDir: Quickshell.env("HOME") + "/.local/state/wallpaper"
     property bool follow: false
     property color accent: "#00ffc8"      // tone 60 — ring, glow
-    property color accentText: "#00ffc8"  // tone 70 — text
+    property color accentText: "#00ffc8"  // tone 80 — text (→ cyan)
     property color accentHi: "#00ffc8"    // tone 90 — hover / highlight
     property color accentDim: "#563466"   // tone 35 — fills
-    property color accent2: "#ff0055"     // tertiary hue, tone 60
-    property color accent2Text: "#ff0055" // tertiary hue, tone 70
+    property color accent2: "#ff0055"     // first rotation, tone 60 (→ pink)
+    property color accent2Text: "#ff0055" // first rotation, tone 70
+    property color accent3: "#d57bff"     // second rotation, tone 70 (→ purple)
     property bool accentOk: false
 
     FileView {
-        id: palette
         path: theme.stateDir + "/accent-colors.json"
         printErrors: false
         watchChanges: true
@@ -50,6 +57,7 @@ Singleton {
                 theme.accentDim   = hex(c.accentDim)   ? c.accentDim   : "#563466";
                 theme.accent2     = c.accent2;
                 theme.accent2Text = hex(c.accent2Text) ? c.accent2Text : c.accent2;
+                theme.accent3     = hex(c.accent3)     ? c.accent3     : "#d57bff"; // pre-Nov files have none
                 theme.accentOk = true;
             } catch (e) { theme.accentOk = false; }
         }
@@ -79,7 +87,11 @@ Singleton {
     readonly property color sel:    "#563466"
     readonly property color cyan:   follow && accentOk ? accentText : "#00ffc8"
     readonly property color pink:   follow && accentOk ? accent2    : "#ff0055"
-    readonly property color purple: "#d57bff"
+    readonly property color purple: follow && accentOk ? accent3    : "#d57bff"
+    // alert states (muted, failed, urgent, low battery, pending, danger, fans
+    // forced): stock pink, fixed — a followed `pink` can be teal or blue, which
+    // doesn't read as "something's wrong". `pink` itself is decoration only.
+    readonly property color alert:  "#ff0055"
     readonly property color yellow: "#f4ef00"
     readonly property color green:  "#00ff9c"
     readonly property color orange: "#ff9a3c"
@@ -89,8 +101,8 @@ Singleton {
 
     // top bar (TopBar.qml): waybar's style.css / colors.css, one to one
     readonly property color moduleBg: Qt.alpha(bg, 0.9)
-    readonly property color topRed: "#ff0055"      // fixed, unlike pink/cyan: waybar never followed the accent
-    readonly property color topBlue: "#00ffc8"
+    readonly property color topRed: "#ff0055"      // fixed: urgent / low / offline states (as alert)
+    readonly property color topBlue: cyan          // decoration (quiet-mode icon): follows the wallpaper like cyan
     readonly property color topYellow: "#f4ef00"
     readonly property color topGreen: "#00ff9c"
     readonly property int topFontSize: 14

@@ -49,7 +49,7 @@ PanelWindow {
         switch (shownState) {
         case "matched": return Theme.green;
         case "retry":   return Theme.yellow;
-        case "failed":  return Theme.pink;
+        case "failed":  return Theme.alert;
         default:        return Theme.cyan;
         }
     }

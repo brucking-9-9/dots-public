@@ -127,6 +127,7 @@ Item {
                         onAccepted: launcher.activate(launcher.selected)
                     }
                     NeonText {   // blinking underscore while the prompt has no keyboard focus
+                        id: cursor
                         anchors.verticalCenter: parent.verticalCenter
                         visible: !input.activeFocus && !launcher.hasText
                         text: "_"
@@ -135,11 +136,15 @@ Item {
                         font.pixelSize: Theme.fontSize + 1
                         font.bold: true
                         glow: 0.8
-                        SequentialAnimation on opacity {
-                            running: visible
-                            loops: Animation.Infinite
-                            NumberAnimation { to: 0; duration: 500 }
-                            NumberAnimation { to: 1; duration: 500 }
+                        // a hard 500 ms blink: two frames a second, and only while the
+                        // launcher is unfolded (Fold hides by width/opacity, so `visible`
+                        // stays true on the folded bar; a looping fade there redrew the
+                        // whole bar surface at 60 fps all day)
+                        Timer {
+                            interval: 500; repeat: true
+                            running: cursor.visible && launcher.expanded
+                            onRunningChanged: cursor.opacity = 1
+                            onTriggered: cursor.opacity = cursor.opacity > 0 ? 0 : 1
                         }
                     }
                     TapHandler { onTapped: launcher.requestKeyboard() }

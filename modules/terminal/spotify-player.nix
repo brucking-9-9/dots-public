@@ -8,12 +8,21 @@
 # First run opens the Spotify login page in the browser twice (Web API
 # token, then librespot session) — see the README's "Authentication".
 # `spotify_player authenticate` does the same up front.
-{ pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
+  # Theme: the stock cyberpunk theme, its decoration recoloured by
+  # wallpaper-accent when follow is on (writer at the bottom).
+  stockTheme = ../../themes/spotify-player/cyberpunk.toml;
+  accentTheme = "${config.xdg.stateHome}/wallpaper/spotify-player-theme.toml";
   # Mini player: spotify-player inside a `kitten panel` — a kitty window drawn
   # as a wlr-layer-shell overlay (no niri window rules needed). Centered,
-  # sized to show the playback block (cover, track, progress, visualizer) plus
-  # the first rows of the library panes. --layer=overlay puts it above
+  # opens on the Now Playing page (cover, track, progress, up next,
+  # visualizer); `g p` / backspace go to the library. --layer=overlay puts it above
   # fullscreen windows too (niri draws the overlay layer on top of everything).
   # --single-instance + --toggle-visibility make every further call a
   # show/hide toggle, so Mod+M (wm/niri config.kdl) works like a dropdown.
@@ -39,17 +48,17 @@ let
       --layer=overlay --focus-policy=on-demand \
       --app-id=spotify-mini \
       --single-instance --instance-group=spotify-mini --toggle-visibility \
-      spotify_player "$@"
+      env SPOTIFY_PLAYER_START_PAGE=player spotify_player "$@"
   '';
-  # Visualizer window: the same TUI in a normal kitty window, sized to the
-  # playback block (cover, track, visualizer). A niri window-rule (app-id
+  # Visualizer window: the same TUI in a normal kitty window, opened on the
+  # Now Playing page. A niri window-rule (app-id
   # spotify-viz, wm config.kdl) floats it in the top-left corner, so it
   # behaves like a small app rather than a popup. Launcher entry below.
   spotify-viz = pkgs.writeShellScriptBin "spotify-viz" ''
     exec kitty --app-id=spotify-viz --title="Spotify" \
-      -o initial_window_width=72c -o initial_window_height=12c \
+      -o initial_window_width=72c -o initial_window_height=16c \
       -o remember_window_size=no \
-      spotify_player "$@"
+      env SPOTIFY_PLAYER_START_PAGE=player spotify_player "$@"
   '';
 in
 {
@@ -60,8 +69,29 @@ in
     # After play/pause/skip spotify-player re-reads the playback state only at
     # +1 s and +3 s, so MPRIS (bottom bar, mbp13's music kiosk) lagged ~4 s.
     # The patch re-checks at +0.3/1/2/3.5 s. Built from source (no cache hit).
+    # podcasts-column: the podcasts you follow get a 4th Library column
+    # (upstream fetches them but never shows them; search was the only way
+    # in). tab cycles into it, enter opens the episode list, enter plays.
+    # The Library columns also scroll sideways now: as many as fit at 28
+    # cells each are shown (equal widths, so layout.library.*_percent no
+    # longer applies), and tab past the edge slides the view; a ‹ / › in the
+    # edge titles marks hidden columns.
+    # player-page: a "Now Playing" page (`g p` toggles it, backspace goes
+    # back): big cover, track/artist/album, play/shuffle/repeat/volume line,
+    # clickable progress bar, up-next from the queue, visualizer at the
+    # bottom; the playback strip is hidden there. SPOTIFY_PLAYER_START_PAGE=
+    # player opens on it (spotify-mini and spotify-viz do), library beneath.
+    # theme-reload: upstream reads theme.toml once at start-up; this checks
+    # its mtime/inode once a second and re-reads the current theme when it
+    # changed, so wallpaper-accent's rewrite shows up in open players (a
+    # missing or unparsable file keeps the theme on screen).
     package = pkgs.spotify-player.overrideAttrs (o: {
-      patches = (o.patches or [ ]) ++ [ ./spotify-player-fast-refresh.patch ];
+      patches = (o.patches or [ ]) ++ [
+        ./spotify-player-fast-refresh.patch
+        ./spotify-player-podcasts-column.patch
+        ./spotify-player-player-page.patch
+        ./spotify-player-theme-reload.patch
+      ];
     });
     # → ~/.config/spotify-player/app.toml
     settings = {
@@ -109,8 +139,70 @@ in
     };
   };
 
+  # theme.toml is the wallpaper-accent file (stock cyberpunk.toml when follow
+  # is off). spotify-player reads it at start-up (and, with the theme-reload
+  # patch, again whenever it changes, no signal needed): a missing file only
+  # logs a warning and falls back to the built-in "default" theme (terminal
+  # ANSI colours, since `cyberpunk` is then unknown); a file that fails to
+  # parse stops every spotify_player invocation, which is why the writer
+  # only ever swaps in complete files. The activation step below seeds it.
   xdg.configFile."spotify-player/theme.toml".source =
-    ../../themes/spotify-player/cyberpunk.toml;
+    config.lib.file.mkOutOfStoreSymlink accentTheme;
+
+  # first switch / wiped state: seed the accent file with the stock theme.
+  # Never overwrites: the file holds the current follow state.
+  home.activation.spotifyPlayerAccentTheme = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    if [ ! -e "${accentTheme}" ]; then
+      run mkdir -p "${dirOf accentTheme}"
+      run install -m 644 ${stockTheme} "${accentTheme}"
+    fi
+  '';
+
+  # Decoration follows, meaning doesn't. Follow on rewrites these keys of the
+  # cyberpunk theme (every other line is copied as it is):
+  #   border, selection bg, progress bar bg + unfilled   → $dim
+  #   block_title, playback_artists, visualizer mid      → $purple
+  #   playback_status/_track, page_desc, lyrics_playing,
+  #   current_playing, visualizer low                    → $text
+  #   table_header                                       → $pinktext
+  #   progress bar line, visualizer high                 → $pink
+  # Fixed: the selection text #EEFFFF (light fg on $dim), the album yellow and
+  # the grey metadata / genres / descriptions / played lyrics. The theme has
+  # no error or warning style; spotify-player draws those itself.
+  # Follow off = cyberpunk.toml byte for byte. Open players pick it up
+  # within a second (theme-reload patch).
+  wallpaperAccent.writers.spotify-player = ''
+    if [ "$follow" = on ]; then
+      gawk -v dim="$dim" -v purple="$purple" -v text="$text" \
+           -v pinktext="$pinktext" -v pink="$pink" '
+        BEGIN { print "# written by wallpaper-accent (follow on) from the cyberpunk theme" }
+        match($0, /^([a-z_]+) = /, m) {
+          k = m[1]; v = ""
+          if (k == "block_title" || k == "playback_artists")
+            v = "{ fg = \"" purple "\", modifiers = [\"Bold\"] }"
+          else if (k == "border")
+            v = "{ fg = \"" dim "\" }"
+          else if (k == "playback_status" || k == "playback_track" || k == "page_desc" || k == "lyrics_playing" || k == "current_playing")
+            v = "{ fg = \"" text "\", modifiers = [\"Bold\"] }"
+          else if (k == "playback_progress_bar")
+            v = "{ bg = \"" dim "\", fg = \"" pink "\" }"
+          else if (k == "playback_progress_bar_unfilled")
+            v = "{ bg = \"" dim "\" }"
+          else if (k == "table_header")
+            v = "{ fg = \"" pinktext "\" }"
+          else if (k == "selection")
+            v = "{ bg = \"" dim "\", fg = \"#EEFFFF\", modifiers = [\"Bold\"] }"
+          else if (k == "visualization")
+            v = "{ low = \"" text "\", mid = \"" purple "\", high = \"" pink "\" }"
+          if (v != "") { print k " = " v; next }
+        }
+        { print }' ${stockTheme} > "$state/spotify-player-theme.toml.tmp"
+    else
+      cp ${stockTheme} "$state/spotify-player-theme.toml.tmp"
+      chmod 644 "$state/spotify-player-theme.toml.tmp"
+    fi
+    swap "$state/spotify-player-theme.toml" || true
+  '';
 
   # Terminal=true entry so the bottom bar's launcher lists it and opens it in
   # kitty via xdg-terminal-exec (see services/Apps.qml).

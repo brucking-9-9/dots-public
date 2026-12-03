@@ -3,7 +3,7 @@ import Quickshell
 import "services"
 
 // The idle 2 px rail: cyan segments are this output's workspaces (long =
-// active, dim = empty, pink = urgent). The Repeater runs on a ScriptModel
+// active, dim = empty, alert = urgent). The Repeater runs on a ScriptModel
 // keyed by workspace id so an activation only re-binds the segments (and the
 // width animation plays) instead of recreating them.
 Item {
@@ -48,7 +48,7 @@ Item {
                 Rectangle {
                     anchors.fill: parent
                     radius: 3
-                    color: seg.ws.is_urgent ? Theme.pink : Theme.cyan
+                    color: seg.ws.is_urgent ? Theme.alert : Theme.cyan
                     opacity: seg.active ? 1 : (seg.occupied ? 0.8 : 0.45)
                 }
             }

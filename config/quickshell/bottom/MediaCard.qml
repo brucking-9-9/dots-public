@@ -1,16 +1,21 @@
 import QtQuick
+import Quickshell
+import Quickshell.Io
 import "services"
 
 // Expanded player, raised above the panel while the island or the card is
 // hovered: cover art, title/artist, an oscilloscope seek bar (click to seek)
-// and text transport buttons.
+// and text transport buttons. The heading row carries eye/moon chips for
+// mbp13's music card calm mode while mbp13 is connected. Spacing follows
+// ControlPanel: 18 px sides, 12 px top/bottom, dim letter-spaced headings.
 Item {
     id: card
     readonly property var player: Media.player
     readonly property bool hovered: hover.hovered
+    readonly property bool calmShown: calm !== null && player !== null && player.isPlaying
     property bool open: false
-    width: 320
-    height: 148
+    width: 360
+    height: body.implicitHeight + 2 * 12
     opacity: open ? 1 : 0
     visible: opacity > 0 && player !== null
     Behavior on opacity { NumberAnimation { duration: 180 } }
@@ -23,6 +28,34 @@ Item {
         repeat: true
         running: card.open && card.player !== null && card.player.isPlaying
         onTriggered: card.player.positionChanged()
+    }
+
+    // mbp13's music card calm mode, from companion-feed's calm.sock while the
+    // card is open: one JSON line on connect and on each change ({"mode":
+    // "auto"|"awake"|"calm", "calm": <calm right now>}, {} = mbp13 not
+    // reporting), and mode lines back. No polling, no process per click.
+    property var calm: null
+    Socket {
+        id: calmSock
+        path: Quickshell.env("XDG_RUNTIME_DIR") + "/companion/calm.sock"
+        connected: card.open
+        parser: SplitParser {
+            onRead: data => {
+                try {
+                    const s = JSON.parse(data);
+                    card.calm = s.mode ? s : null;
+                } catch (e) {}
+            }
+        }
+        onConnectedChanged: if (!connected) card.calm = null
+    }
+    // eye: keep the card awake; moon: calm now. A lit button goes back to auto.
+    function setCalm(name) {
+        if (!calmSock.connected) return;
+        const m = card.calm && card.calm.mode === name ? "auto" : name;
+        calmSock.write(m + "\n");
+        calmSock.flush();
+        card.calm = Object.assign({}, card.calm, { mode: m });   // until mbp13 confirms
     }
 
     HudPanel {
@@ -42,9 +75,50 @@ Item {
 
     Column {
         id: body
-        anchors.fill: parent
-        anchors.margins: 12
+        x: 18; y: 12
+        width: parent.width - 2 * 18
         spacing: 8
+
+        Item {   // heading: player | mbp13 calm chips
+            width: parent.width
+            height: 18
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                color: Theme.dim2
+                font.family: Theme.font
+                font.pixelSize: 9
+                font.letterSpacing: 1.5   // ControlPanel's Heading
+                text: "NOW PLAYING" + (card.player && card.player.identity ? " · " + card.player.identity.toLowerCase() : "")
+            }
+            Row {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 2
+                visible: card.calmShown
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    rightPadding: 4
+                    color: Theme.dim2
+                    font.family: Theme.font
+                    font.pixelSize: 9
+                    font.letterSpacing: 1.5
+                    text: "MBP13"
+                }
+                Repeater {
+                    model: ["awake", "calm"]
+                    Chip {
+                        required property string modelData
+                        mini: true
+                        label: modelData === "awake" ? "\uf06e" : "\uf186"
+                        selected: card.calm !== null && card.calm.mode === modelData
+                        // moon half-lit: auto mode has made the card calm by itself
+                        running: modelData === "calm" && card.calm !== null
+                            && card.calm.mode === "auto" && card.calm.calm === true
+                        onClicked: card.setCalm(modelData)
+                    }
+                }
+            }
+        }
 
         Row {
             width: parent.width
@@ -100,20 +174,44 @@ Item {
         Canvas {
             id: scope
             width: parent.width
-            height: 48
+            height: 44
             readonly property real frac: card.player && card.player.length > 0
                 ? Math.min(1, card.player.position / card.player.length) : 0
             property var zoneW: [1 / 3, 1 / 3, 1 / 3]   // smoothed section widths
+            // The JS paint runs on the GUI thread; Threaded rasterises the
+            // command list on the render thread instead.
+            renderStrategy: Canvas.Threaded
 
+            // Paint only while the card is open (closed it is invisible, but cava
+            // frames and position ticks used to request a paint 30x a second),
+            // and at most every 66 ms (~15 fps): cava sends ~30 frames a second.
+            property bool pending: false
+            function kick() {
+                if (!card.open) return;
+                if (throttle.running) { pending = true; return; }
+                requestPaint();
+                throttle.start();
+            }
+            Timer {
+                id: throttle
+                interval: 66
+                onTriggered: if (scope.pending) { scope.pending = false; scope.requestPaint(); restart(); }
+            }
             Connections {
                 target: Media
-                function onLevelsChanged() { scope.requestPaint(); }
+                enabled: card.open
+                function onLevelsChanged() { scope.kick(); }
             }
             Connections {
                 target: card.player
-                function onPositionChanged() { scope.requestPaint(); }
+                enabled: card.open
+                function onPositionChanged() { scope.kick(); }
             }
-            onFracChanged: requestPaint()
+            Connections {   // fresh frame as soon as the card opens
+                target: card
+                function onOpenChanged() { scope.kick(); }
+            }
+            onFracChanged: kick()
 
             onPaint: {
                 const ctx = getContext("2d");
@@ -156,10 +254,13 @@ Item {
                     const zw = zoneW[zi] * w;
                     const last = Math.min(z.b, n) - 1;
                     z.pts = [];
-                    for (let dx = 0; dx <= zw; dx += 1) {
+                    // 2 px steps where the zigzag is wide enough (bass, 6 px
+                    // wavelength); finer ones would alias, so they stay at 1 px
+                    const step = Math.max(1, Math.floor(z.wl / 3));
+                    for (let dx = 0; dx <= zw; dx += step) {
                         const u = dx / zw;
                         const e = n ? level(z.a + u * (last - z.a)) : 0.05;
-                        phase += 2 * Math.PI / z.wl;
+                        phase += step * 2 * Math.PI / z.wl;
                         z.pts.push([x0 + dx, mid + Math.sin(phase) * e * e * (mid - 1)]);
                     }
                     x0 += zw;
@@ -199,20 +300,21 @@ Item {
 
         Item {   // time (left) + transport (right)
             width: parent.width
-            height: timeTxt.implicitHeight
-            Text {
-                id: timeTxt
+            height: 18
+            NeonText {
                 anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
                 text: card.player ? Media.fmt(card.player.position) + " / " + Media.fmt(card.player.length) : ""
                 color: Theme.yellow
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize - 1
                 font.letterSpacing: 0.5
+                glow: 0.6
             }
             Row {
-                id: btns
                 anchors.right: parent.right
-                spacing: 10
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 8
                 Repeater {
                     // op strings, not closures: JS functions do not survive the
                     // JS array → QVariant conversion a Repeater model goes through

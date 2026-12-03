@@ -1,0 +1,8 @@
+VARYING vec2 uv;
+VARYING vec4 col;
+void MAIN()
+{
+    uv = UV0;
+    col = INSTANCE_COLOR;
+    POSITION = INSTANCE_MODELVIEWPROJECTION_MATRIX * vec4(VERTEX, 1.0);
+}

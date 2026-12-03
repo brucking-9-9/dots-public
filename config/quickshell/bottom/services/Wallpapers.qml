@@ -6,16 +6,20 @@ import Quickshell.Io
 // Wallpaper strip backend: awww does the drawing, we remember the choice in
 // ~/.local/state/wallpaper/current (niri re-applies it at startup).
 //
-// Subfolders of the wallpaper dir are the strip's tabs (up to two levels,
-// e.g. "Dynamic/Dark"): `folders` lists them with counts, loose files at the
-// top level show under "misc", and `folder` is the selected tab (defaults to
-// the one holding the current wallpaper). `visibleFiles` is what the strip
-// renders.
+// Top-level subfolders of the wallpaper dir are the strip's tabs, at any
+// depth below: `folders` lists them with counts of everything inside, loose
+// files at the top level show under "misc". `folder` is the selection, a
+// relative path ("Animated" or "Animated/Abstract"): a tab shows its whole
+// tree, `subfolders` (the selected tab's nested folders, also counted
+// through) narrow it. It defaults to the tab holding the current wallpaper.
+// `visibleFiles` is what the strip renders.
 //
 // Dynamic wallpapers: Dynamic/Dark/<scene>[-_]dark.png pairs with
 // Dynamic/Light/<scene>[-_]light.png (JaKooLit's set; case and separator
 // vary per pair). Both dirs fold into ONE "Dynamic" tab with one card per
-// pair (the member the current mode shows). Picking a card picks the scene;
+// pair (the member the current mode shows). A folder can hold its own pairs
+// in <folder>/Dynamic/{Dark,Light}/ (e.g. Ultrakill/Dynamic/…): they show in
+// that folder's tab, one card per pair, next to its other wallpapers. Picking a card picks the scene;
 // the night schedule's phase picks the variant (Config.dynamicDarkPhases →
 // Dark, else Light) unless the strip's ◑ dark chip forced one — that hold
 // lasts until the next phase change, like the temperature's manual marker.
@@ -33,8 +37,10 @@ import Quickshell.Io
 // (mpvpaper, quickshell-bottom.nix) plays the remembered file on top of awww,
 // which shows the clip's poster frame (<dir>/.thumbs/<name>.jpg, written by
 // wallpaper-ingest) underneath — the same poster is the strip's thumbnail.
-// Clips are meant to arrive through Animated-stage → wallpaper-ingest, so the
-// stage dir is not scanned. While a clip plays, hover previews are off (they
+// Clips are meant to arrive through Animated-stage → wallpaper-ingest
+// (Animated-stage/<sub>/x lands in Animated/<sub>/), so the stage dir is not
+// scanned. A clip moved by hand gets its thumb from the same script: every
+// rescan starts wallpaper-ingest, which backfills them, then scans again. While a clip plays, hover previews are off (they
 // would happen behind it).
 Singleton {
     id: root
@@ -42,21 +48,32 @@ Singleton {
     readonly property string dir: Config.wallpaperDir
     readonly property string stateDir: Config.home + "/.local/state/wallpaper"
     property var files: []        // every image, all folders
-    property var folders: []      // [{ name, count }] — name "" = loose top-level files
-    property string folder: ""    // selected tab
+    property var folders: []      // [{ name, count }] tabs — name "" = loose top-level files
+    property var folderCounts: ({})   // every folder path → files in it and below
+    property string folder: ""    // selected folder path (a tab or one of its subfolders)
+    readonly property string tab: topOf(folder)
+    // the selected tab's nested folders, [{ name: full path, count }]
+    readonly property var subfolders: {
+        if (tab === "" || tab === dynamicFolder) return [];
+        return Object.keys(folderCounts).filter(k => k.startsWith(tab + "/")).sort()
+            .map(k => ({ name: k, count: folderCounts[k] }));
+    }
     readonly property string dynamicFolder: "Dynamic"
-    // the Dynamic tab shows one card per pair: the member the current mode wants
+    // one card per Dynamic pair, in whichever tab holds it: the member the
+    // current mode wants
     readonly property var visibleFiles: {
-        const inTab = files.filter(p => root.folderOf(p) === root.folder);
-        if (root.folder !== root.dynamicFolder) return inTab;
+        const inTab = files.filter(p => root.inFolder(p, root.folder));
         const dark = root.wantDark, at = {}, out = [];
         for (const p of inTab) {
-            const b = root.dynamicBase(p);
-            if (at[b] === undefined) { at[b] = out.length; out.push(p); }
-            else if (root.memberIs(p, dark)) out[at[b]] = p;
+            const k = root.pairKey(p);
+            if (k === "") { out.push(p); continue; }   // not part of a pair: its own card
+            if (at[k] === undefined) { at[k] = out.length; out.push(p); }
+            else if (root.memberIs(p, dark)) out[at[k]] = p;
         }
         return out;
     }
+    // the selected tab holds Dynamic pairs (the strip's ◑ chip shows then)
+    readonly property bool tabHasPairs: visibleFiles.some(p => root.isDynamic(p))
     property string current: ""
     property string shown: ""     // what awww is displaying (or loading) right now
     property string busy: ""      // path the awww client is still working on
@@ -71,13 +88,33 @@ Singleton {
         return p.slice(0, i) + "/.thumbs/" + name(p) + ".jpg";
     }
     function name(p) { return String(p).split("/").pop().replace(/\.[^.]+$/, ""); }
+    // what awww shows under a clip while it (re)starts: the full-size first
+    // frame (.posters, from wallpaper-ingest), not the 480 px strip thumb,
+    // which looked soft stretched to the screen during a Dynamic day/night swap
+    function poster(p) {
+        p = String(p);
+        if (!video(p)) return p;
+        const i = p.lastIndexOf("/");
+        return p.slice(0, i) + "/.posters/" + name(p) + ".png";
+    }
     // "" for a file directly in the wallpaper dir, else its directory relative
-    // to it ("Dynamic/Dark"); both members of a Dynamic pair report "Dynamic"
+    // to it ("Animated/Abstract"). Both members of a Dynamic pair report the
+    // folder above their Dynamic dir: "Dynamic" for the top-level
+    // Dynamic/{Dark,Light}, "Ultrakill" for Ultrakill/Dynamic/{Dark,Light}
     function folderOf(p) {
-        if (dynamicBase(p) !== "") return dynamicFolder;
         const rel = String(p).slice(root.dir.length + 1);
+        if (dynamicBase(p) !== "") {
+            const m = /^(?:(.*)\/)?Dynamic\/(?:Dark|Light)\/[^\/]+$/i.exec(rel);
+            return m && m[1] ? m[1] : dynamicFolder;
+        }
         const i = rel.lastIndexOf("/");
         return i < 0 ? "" : rel.slice(0, i);
+    }
+    function topOf(f) { return String(f).split("/")[0]; }
+    // p sits in folder f or anywhere below it ("" = loose top-level files only)
+    function inFolder(p, f) {
+        const g = folderOf(p);
+        return f === "" ? g === "" : g === f || g.startsWith(f + "/");
     }
     function folderLabel(f) {
         if (f === "") return "misc";
@@ -90,12 +127,18 @@ Singleton {
         return m ? m[2].toLowerCase() : "";
     }
     function isDynamic(p) { return dynamicBase(p) !== ""; }
+    // a pair's identity: its folder and scene name ("" when p is not a member),
+    // so two folders can each have a "beach" pair
+    function pairKey(p) {
+        const b = dynamicBase(p);
+        return b === "" ? "" : folderOf(p) + "|" + b;
+    }
     function memberIs(p, dark) { return new RegExp("/Dynamic/" + (dark ? "dark" : "light") + "/", "i").test(String(p)); }
     // the pair member the current mode shows (p itself when it is not a pair)
     function variantFor(p) {
-        const base = dynamicBase(p);
-        if (!base) return p;
-        const hit = files.find(f => root.memberIs(f, root.wantDark) && root.dynamicBase(f) === base);
+        const key = pairKey(p);
+        if (!key) return p;
+        const hit = files.find(f => root.memberIs(f, root.wantDark) && root.pairKey(f) === key);
         return hit || p;
     }
     property string phaseOverride: ""   // `qs ipc -c bottom call bar dynamic night|day|auto` (testing)
@@ -120,12 +163,11 @@ Singleton {
         if (want !== current) set(want, 1);
     }
 
-    // filter by extension (the dir also holds .zip files and the like); up to
-    // two levels of subfolders become the tabs (hidden dirs and the ingest
-    // stage skipped)
+    // filter by extension (the dir also holds .zip files and the like); any
+    // depth (hidden dirs and the ingest stage skipped)
     Process {
         id: scan
-        command: ["find", root.dir, "-mindepth", "1", "-maxdepth", "3", "-not", "-path", "*/.*", "-not", "-path", "*/Animated-stage/*", "-type", "f", "(",
+        command: ["find", root.dir, "-mindepth", "1", "-not", "-path", "*/.*", "-not", "-path", "*/Animated-stage/*", "-type", "f", "(",
             "-iname", "*.png", "-o", "-iname", "*.jpg", "-o", "-iname", "*.jpeg",
             "-o", "-iname", "*.gif", "-o", "-iname", "*.webp",
             "-o", "-iname", "*.mp4", "-o", "-iname", "*.webm", "-o", "-iname", "*.mkv", "-o", "-iname", "*.mov", ")"]
@@ -135,16 +177,23 @@ Singleton {
                 const counts = {}, pairs = {};
                 for (const p of all) {
                     const f = root.folderOf(p);
-                    if (f === root.dynamicFolder) {   // one per pair
-                        const b = root.dynamicBase(p);
-                        if (pairs[b]) continue;
-                        pairs[b] = true;
+                    const k = root.pairKey(p);
+                    if (k !== "") {                   // one per pair
+                        if (pairs[k]) continue;
+                        pairs[k] = true;
                     }
-                    counts[f] = (counts[f] || 0) + 1;
+                    // the folder and each one above it ("Animated/Abstract" → also "Animated")
+                    const parts = f === "" ? [""] : f.split("/");
+                    for (let i = 1; i <= parts.length; i++) {
+                        const k = parts.slice(0, i).join("/");
+                        counts[k] = (counts[k] || 0) + 1;
+                    }
                 }
-                // named folders alphabetically, loose files last
-                const names = Object.keys(counts).sort((a, b) => a === "" ? 1 : b === "" ? -1 : a.localeCompare(b));
+                // tabs: named folders alphabetically, loose files last
+                const names = Object.keys(counts).filter(n => n.indexOf("/") < 0)
+                    .sort((a, b) => a === "" ? 1 : b === "" ? -1 : a.localeCompare(b));
                 root.files = all;
+                root.folderCounts = counts;
                 root.folders = names.map(n => ({ name: n, count: counts[n] }));
                 root.pickFolder();
                 root.syncDynamic();
@@ -152,15 +201,16 @@ Singleton {
         }
     }
 
-    // keep the selected tab valid; prefer the folder holding the current wallpaper
+    // keep the selection valid; prefer the tab holding the current wallpaper
+    // (the whole tab, so its siblings in other subfolders show too)
     function pickFolder() {
         const names = folders.map(f => f.name);
         if (names.length === 0) { folder = ""; return; }
-        if (current && files.indexOf(current) >= 0 && names.indexOf(folderOf(current)) >= 0 && !folderPinned) {
-            folder = folderOf(current);
+        if (current && files.indexOf(current) >= 0 && names.indexOf(topOf(folderOf(current))) >= 0 && !folderPinned) {
+            folder = topOf(folderOf(current));
             return;
         }
-        if (names.indexOf(folder) < 0) folder = names[0];
+        if (folderCounts[folder] === undefined) folder = names[0];
     }
     property bool folderPinned: false   // set once the user picks a tab by hand
     function selectFolder(f) { folderPinned = true; folder = f; }
@@ -206,7 +256,9 @@ Singleton {
         }
         shown = p;
         busy = p;
-        client.command = ["awww", "img", thumb(p), "--transition-type", "fade", "--transition-duration", String(dur)];
+        // a clip: its poster when ingest made one, else the strip thumb
+        client.command = ["sh", "-c", 'img=$1; [ -s "$2" ] && img=$2; exec awww img "$img" --transition-type fade --transition-duration "$3"',
+            "sh", thumb(p), poster(p), String(dur)];
         client.running = true;
     }
 
@@ -215,6 +267,16 @@ Singleton {
     function rescan() {
         scan.running = true;
         query.running = true;
+        backfill.running = true;
+    }
+    // wallpaper-ingest (quickshell-bottom.nix) converts anything staged and
+    // gives hand-moved clips their thumbs; `start` waits for the oneshot (a
+    // staged conversion can take minutes), then the strip scans again so
+    // cards that had no thumb yet pick one up
+    Process {
+        id: backfill
+        command: ["systemctl", "--user", "start", "wallpaper-ingest.service"]
+        onExited: scan.running = true
     }
 
     // hover: static images only; animated ones take too long to be a preview
@@ -240,6 +302,51 @@ Singleton {
         Quickshell.execDetached(["sh", "-c", 'mkdir -p "$1" && printf "%s\\n" "$2" > "$1/current"; systemctl --user "$3" wallpaper-video.service',
             "sh", stateDir, p, video(p) ? "restart" : "stop"]);
         palette(p);
+    }
+
+    // ── clip: playing or still ─────────────────────────────────────────
+    // A playing clip keeps the iGPU busy (RC6 79 → 43 %, 300 → ~1000 MHz
+    // measured), so by default a clip plays on mains power and holds its
+    // first frame (full quality, ~still-image cost) on battery. The ▶ toggle
+    // (sys island, and the strip's Animated tab) overrides that either way:
+    // still while plugged in, or playing on battery. Like ◑, the override
+    // lasts until the power source flips, which puts the default back.
+    // wallpaper-video.service reads the override from video-mode ("play" |
+    // "still"; no file = by power) on every start; this restarts it.
+    readonly property bool onBattery: Sys.batPresent && Sys.batStatus === "Discharging"
+    property string videoOverride: ""   // "play" | "still" | "" (by power)
+    readonly property bool videoPlays: videoOverride !== "" ? videoOverride === "play" : !onBattery
+    readonly property string modeFile: stateDir + "/video-mode"
+    FileView {
+        path: root.modeFile
+        printErrors: false
+        onLoaded: {
+            const m = text().trim();
+            root.videoOverride = m === "play" || m === "still" ? m : "";
+        }
+        onLoadFailed: root.videoOverride = ""
+    }
+    function restartVideo() {
+        if (video(current)) Quickshell.execDetached(["systemctl", "--user", "restart", "wallpaper-video.service"]);
+    }
+    function setVideoOverride(m) {
+        videoOverride = m;
+        Quickshell.execDetached(["sh", "-c",
+            'mkdir -p "$(dirname "$1")" && if [ -n "$2" ]; then printf "%s\\n" "$2" > "$1"; else rm -f "$1"; fi; [ "$3" = 1 ] && systemctl --user restart wallpaper-video.service; true',
+            "sh", modeFile, m, video(current) ? "1" : "0"]);
+    }
+    function toggleVideo() { setVideoOverride(videoPlays ? "still" : "play"); }
+    // the power source as sampled ("" until Sys's first sample, so a bar
+    // restart keeps the override; only a real flip clears it)
+    readonly property string power: Sys.ok ? (onBattery ? "battery" : "mains") : ""
+    property string lastPower: ""
+    onPowerChanged: {
+        if (power === "") return;
+        if (lastPower !== "" && power !== lastPower) {
+            if (videoOverride !== "") setVideoOverride("");   // back to the default, restarts the clip
+            else restartVideo();
+        }
+        lastPower = power;
     }
 
     // accent colours for Theme's optional follow-wallpaper accent (and niri's

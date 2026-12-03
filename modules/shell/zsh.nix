@@ -1,5 +1,90 @@
-{ config, ... }:
 {
+  config,
+  pkgs,
+  lib,
+  ...
+}:
+let
+  # ── starship follows the wallpaper accent ──────────────────────────────
+  # The prompt below names its decorative colours (palette "accent"); the
+  # HM-generated ~/.config/starship.toml carries the stock values. The
+  # wallpaper-accent writer (end of this file) writes base + followed palette
+  # to starshipState, and the shells point STARSHIP_CONFIG at it only while
+  # its first line names the current base — after a switch that changed the
+  # prompt, a stale file is ignored (stock prompt) until the next pick/toggle.
+  # Starship reads its config on every prompt, so open shells follow live.
+  starshipStock = {
+    seg1 = "#563466"; # os/user pill bg            ← $dim (35)
+    seg2 = "#6766B3"; # directory bg (white text)  ← $dim→$accent mix, white ≥ 4.5:1
+    seg3 = "#C592FF"; # git bg (dark text)         ← $purple (70)
+    seg4 = "#D57BFF"; # language bg (dark text)    ← $pinktext (70)
+    seg5 = "#FF0055"; # end-cap wedge (no text)    ← $pink (60)
+    ac_txt = "#00FFC8"; # os/user/host text, success ➤ ← $text (80)
+    ac_side = "#C592FF"; # right side: duration, battery ok ← $purple (70)
+  };
+  # follow on: the wallpaper-accent variables (see the arrows above)
+  starshipFollow = {
+    seg1 = "$dim";
+    seg2 = "$mid";
+    seg3 = "$purple";
+    seg4 = "$pinktext";
+    seg5 = "$pink";
+    ac_txt = "$text";
+    ac_side = "$purple";
+  };
+  starshipNames = builtins.attrNames starshipStock;
+  # the settings minus the palette table: the writer appends its own
+  starshipBase = (pkgs.formats.toml { }).generate "starship-base.toml" (
+    builtins.removeAttrs config.programs.starship.settings [ "palettes" ]
+  );
+  starshipState = "$HOME/.local/state/wallpaper/starship.toml";
+  # point STARSHIP_CONFIG at the followed file while it is current, else
+  # back at HM's file (hm-session-vars exports that one)
+  starshipAccentHook = ''
+    _starship_accent() {
+      local f="${starshipState}" l=
+      [[ -r $f ]] && read -r l < "$f"
+      if [[ $l == "# base ${starshipBase}" ]]; then
+        export STARSHIP_CONFIG=$f
+      elif [[ ''${STARSHIP_CONFIG-} == "$f" ]]; then
+        export STARSHIP_CONFIG="${config.programs.starship.configPath}"
+      fi
+    }
+    _starship_accent
+  '';
+in
+{
+  # follow off → the stock values, so the file renders exactly like the HM one
+  wallpaperAccent.writers.starship = ''
+    if [ "$follow" = on ]; then
+      # directory pill: halfway from $dim to $accent, pulled back toward $dim
+      # until the white #EEFFFF path text has ≥ 4.5:1 (WCAG) on it
+      mid=$(gawk -v a="$dim" -v b="$accent" '
+        function ch(h, i) { return strtonum("0x" substr(h, 2 * i, 2)) }
+        function lin(c) { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ^ 2.4 }
+        BEGIN {
+          for (t = 0.5; t > 0; t -= 0.05) {
+            for (i = 1; i <= 3; i++) m[i] = int(ch(a, i) + t * (ch(b, i) - ch(a, i)) + 0.5)
+            y = 0.2126 * lin(m[1]) + 0.7152 * lin(m[2]) + 0.0722 * lin(m[3])
+            if ((0.9878 + 0.05) / (y + 0.05) >= 4.5) break
+          }
+          if (t <= 0) for (i = 1; i <= 3; i++) m[i] = ch(a, i)
+          printf "#%02x%02x%02x\n", m[1], m[2], m[3]
+        }')
+      ${lib.concatMapStrings (n: "${n}=${starshipFollow.${n}}; ") starshipNames}
+    else
+      ${lib.concatMapStrings (n: "${n}='${starshipStock.${n}}'; ") starshipNames}
+    fi
+    {
+      echo "# base ${starshipBase}"
+      echo "# written by wallpaper-accent (follow $follow) — zsh.nix's starship settings + palette"
+      cat ${starshipBase}
+      printf '\n[palettes.accent]\n'
+      ${lib.concatMapStrings (n: ''printf '${n} = "%s"\n' "''$${n}"; '') starshipNames}
+    } > "$state/starship.toml.tmp"
+    swap "$state/starship.toml" || true
+  '';
+
   programs.zsh = {
     enable = true;
     dotDir = "${config.xdg.configHome}/zsh"; # new HM default: keep zsh dotfiles under ~/.config/zsh
@@ -43,6 +128,22 @@
         (( $# )) && cmd+=" ''${(qq)*}"
         ssh -t mbp13 "$cmd"
       }
+
+      # cpucap [pct]: cap intel_pstate at pct % of the max clock (default 85,
+      # which stops TF2's heat lag after ~an hour of play); cpuuncap lifts it.
+      # Opt-in by hand only, nothing re-applies it at boot or resume. While
+      # `quiet on` is active its guard overrides this cap; `quiet off` puts
+      # back whatever was set before.
+      cpucap() {
+        local pct=''${1:-85}
+        [[ $pct == <10-100> ]] || { print -u2 "cpucap: percentage must be 10-100"; return 1; }
+        echo "$pct" | sudo tee /sys/devices/system/cpu/intel_pstate/max_perf_pct
+      }
+
+      # starship colours follow the wallpaper (top of this file); checked
+      # before every prompt, starship's $(starship prompt) runs after precmd
+      ${starshipAccentHook}
+      precmd_functions+=(_starship_accent)
     '';
 
     sessionVariables = {
@@ -59,6 +160,7 @@
       # 24 rows min, 26 to show all 8 cores. Config lives unmanaged on mbp13
       # at ~/.config/btop/thin.conf; LD_LIBRARY_PATH lets btop find NVML.
       mbtop = "ssh -t mbp13 LD_LIBRARY_PATH=/run/opengl-driver/lib btop -c .config/btop/thin.conf";
+      cpuuncap = "echo 100 | sudo tee /sys/devices/system/cpu/intel_pstate/max_perf_pct"; # undoes cpucap
       edit = "sudo hx /etc/nixos";
       ls = "ls --color=auto";
       ll = "ls -lh --color=auto";
@@ -73,7 +175,7 @@
     enable = true;
     enableDefaultConfig = false;
     settings.mbp13 = {
-      HostName = "<mbp13-tailnet-ip>"; # Tailscale IP (stable; LAN was 192.168.1.136)
+      HostName = "<mbp13-tailnet-ip>"; # Tailscale IP (stable)
       User = "master";
     };
   };
@@ -98,16 +200,20 @@
   programs.starship = {
     enable = true;
     settings = {
-      format = "[](bg:#120B10 fg:#563466)$os$username[ ](bold bg:#563466)[](bg:#6766B3 fg:#563466)$directory[](bg:#C592FF fg:#6766B3)$git_branch$git_status[](bg:#D57BFF fg:#C592FF)$nodejs$python$rust$golang$java$kotlin$gradle$c$lua$kubernetes[](bg:#FF0055 fg:#D57BFF)[](bg:#120B10 fg:#FF0055)$character";
+      # decorative colours are palette names: stock values here, followed
+      # ones in wallpaper-accent's copy (starshipStock at the top)
+      palette = "accent";
+      palettes.accent = starshipStock;
+      format = "[](bg:#120B10 fg:seg1)$os$username[ ](bold bg:seg1)[](bg:seg2 fg:seg1)$directory[](bg:seg3 fg:seg2)$git_branch$git_status[](bg:seg4 fg:seg3)$nodejs$python$rust$golang$java$kotlin$gradle$c$lua$kubernetes[](bg:seg5 fg:seg4)[](bg:#120B10 fg:seg5)$character";
       add_newline = false;
       command_timeout = 1000;
       character = {
-        success_symbol = "[➤](bold fg:#00FFC8) ";
+        success_symbol = "[➤](bold fg:ac_txt) ";
         error_symbol = "[➤](bold fg:#FF0055) ";
       };
       os = {
         format = "[ $symbol]($style)";
-        style = "bold fg:#00FFC8 bg:#563466";
+        style = "bold fg:ac_txt bg:seg1";
         disabled = false;
         symbols = {
           Alpine = "";
@@ -152,14 +258,14 @@
         };
       };
       username = {
-        style_user = "bold fg:#00FFC8 bg:#563466";
-        style_root = "bold fg:#FF0055 bg:#563466";
+        style_user = "bold fg:ac_txt bg:seg1";
+        style_root = "bold fg:#FF0055 bg:#563466"; # fixed: red on a followed pill can drop to 2:1
         format = "[ $user]($style)";
         disabled = false;
         show_always = true;
       };
       hostname = {
-        style = "bold fg:#00FFC8 bg:#563466";
+        style = "bold fg:ac_txt bg:seg1";
         ssh_only = true;
         format = "[@$hostname]($style)";
         trim_at = ".";
@@ -168,28 +274,28 @@
       directory = {
         truncation_length = 3;
         truncation_symbol = "…/";
-        style = "bold fg:#EEFFFF bg:#6766B3";
+        style = "bold fg:#EEFFFF bg:seg2";
         format = "[ $path ]($style)";
       };
       git_branch = {
         symbol = " ";
-        style = "bold fg:#120B10 bg:#C592FF";
+        style = "bold fg:#120B10 bg:seg3";
         format = "[ $symbol$branch ]($style)";
       };
       git_status = {
         ignore_submodules = true;
-        style = "bold fg:#120B10 bg:#C592FF";
+        style = "bold fg:#120B10 bg:seg3";
         format = "[$all_status]($style)";
       };
       nodejs = {
         symbol = " ";
-        style = "bold fg:#120B10 bg:#D57BFF";
+        style = "bold fg:#120B10 bg:seg4";
         format = "[ $symbol($version) ]($style)";
         disabled = false;
       };
       python = {
         symbol = " ";
-        style = "bold fg:#120B10 bg:#D57BFF";
+        style = "bold fg:#120B10 bg:seg4";
         format = "([ $symbol(\${virtualenv}) ]($style))";
         detect_extensions = [
           "py"
@@ -205,50 +311,50 @@
       };
       rust = {
         symbol = "󱘗 ";
-        style = "bold fg:#120B10 bg:#D57BFF";
+        style = "bold fg:#120B10 bg:seg4";
         format = "[ $symbol($version) ]($style)";
         disabled = false;
       };
       golang = {
         symbol = "󰟓 ";
-        style = "bold fg:#120B10 bg:#D57BFF";
+        style = "bold fg:#120B10 bg:seg4";
         format = "[ $symbol($version) ]($style)";
         disabled = false;
       };
       java = {
         symbol = "󰬷 ";
-        style = "bold fg:#120B10 bg:#D57BFF";
+        style = "bold fg:#120B10 bg:seg4";
         format = "[ $symbol($version) ]($style)";
         disabled = false;
       };
       kotlin = {
         symbol = "󱈙 ";
-        style = "bold fg:#120B10 bg:#D57BFF";
+        style = "bold fg:#120B10 bg:seg4";
         format = "[ $symbol($version) ]($style)";
         disabled = false;
       };
       gradle = {
         symbol = "󱎐 ";
-        style = "bold fg:#120B10 bg:#D57BFF";
+        style = "bold fg:#120B10 bg:seg4";
         format = "[ $symbol($version) ]($style)";
         disabled = false;
       };
       c = {
         symbol = "󰙱 ";
-        style = "bold fg:#120B10 bg:#D57BFF";
+        style = "bold fg:#120B10 bg:seg4";
         format = "[ $symbol($version) ]($style)";
         disabled = false;
       };
       lua = {
         symbol = "󰢱 ";
-        style = "bold fg:#120B10 bg:#D57BFF";
+        style = "bold fg:#120B10 bg:seg4";
         format = "[ $symbol($version) ]($style)";
         disabled = false;
       };
       kubernetes = {
         symbol = "󱃾 ";
         format = "[ $symbol$context ]($style)";
-        style = "bold fg:#120B10 bg:#D57BFF";
+        style = "bold fg:#120B10 bg:seg4";
         disabled = false;
         contexts = [
           {
@@ -260,11 +366,11 @@
           {
             context_pattern = "eks-[a-z]+-[a-z]+-\\d+-(?P<env>.*)";
             context_alias = "eks-$env";
-            style = "bold fg:#120B10 bg:#D57BFF";
+            style = "bold fg:#120B10 bg:seg4";
           }
           {
             context_pattern = ".*";
-            style = "bold fg:#120B10 bg:#D57BFF";
+            style = "bold fg:#120B10 bg:seg4";
           }
         ];
       };
@@ -276,7 +382,7 @@
       cmd_duration = {
         min_time = 2000;
         format = "took [$duration]($style) ";
-        style = "bold fg:#C592FF";
+        style = "bold fg:ac_side";
       };
       battery = {
         full_symbol = "󰁹 ";
@@ -292,13 +398,13 @@
           }
           {
             threshold = 100;
-            style = "fg:#C592FF";
+            style = "fg:ac_side";
           }
         ];
       };
       package = {
         symbol = "󰏗 ";
-        style = "bold fg:#C592FF";
+        style = "bold fg:ac_side";
         disabled = false;
       };
       shell = {
@@ -323,6 +429,18 @@
   # Bash managed too so nix-shell — which spawns bash and sources
   # ~/.bashrc — gets the starship prompt instead of stock [nix-shell:..]$.
   programs.bash.enable = true;
+  # Same accent hook. Starship's bash init moves an existing PROMPT_COMMAND
+  # into STARSHIP_PROMPT_COMMAND and evals that inside starship_precmd, right
+  # before it renders PS1. HM emits this block before starship's init today;
+  # handle either order so the hook always runs before PS1 is drawn.
+  programs.bash.initExtra = lib.mkAfter ''
+    ${starshipAccentHook}
+    if [[ ''${PROMPT_COMMAND-} == *starship_precmd* ]]; then
+      STARSHIP_PROMPT_COMMAND="_starship_accent''${STARSHIP_PROMPT_COMMAND:+;$STARSHIP_PROMPT_COMMAND}"
+    else
+      PROMPT_COMMAND="_starship_accent''${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+    fi
+  '';
 
   programs.zoxide.enable = true;
 }

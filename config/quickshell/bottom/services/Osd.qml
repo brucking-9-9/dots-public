@@ -74,6 +74,8 @@ Singleton {
     function kbdBrightness(op)    { backlight.run("kbd", "apple::kbd_backlight", op === "lower" ? "10%-" : "10%+", []); }
     // the top bar's backlight slider / wheel: an absolute percentage, HUD optional
     function setScreen(pct, silent) { backlight.run("brightness", "acpi_video0", pct + "%", ["--min-value=1"], silent === true); }
+    // the lighting page's keys tile: absolute too, 0 = off
+    function setKbd(pct, silent) { backlight.run("kbd", "apple::kbd_backlight", pct + "%", [], silent === true); }
 
     // one brightnessctl at a time; a key repeat that lands mid-run is queued
     Process {

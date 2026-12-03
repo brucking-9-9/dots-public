@@ -58,11 +58,11 @@ PanelWindow {
         default:           return 0;
         }
     }
-    // same colour language as the island: cyan output, green mic, pink when
+    // same colour language as the island: cyan output, green mic, alert when
     // muted; yellow for the screen, purple for the keyboard; media is cyan;
     // caps lock orange while on, grey when it goes off
     readonly property color tone: {
-        if (muted) return Theme.pink;
+        if (muted) return Theme.alert;
         switch (Osd.kind) {
         case "caps":       return Osd.caps ? Theme.orange : Theme.dim2;
         case "mic":        return Theme.green;

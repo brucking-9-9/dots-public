@@ -169,7 +169,7 @@ PanelWindow {
                                     required property var modelData
                                     width: chipTxt.implicitWidth + 16
                                     height: 20
-                                    color: ch.hovered ? Qt.rgba(1, 0, 0.33, 0.18) : "transparent"
+                                    color: ch.hovered ? Qt.alpha(Theme.pink, 0.18) : "transparent"
                                     border.color: Theme.pink
                                     border.width: 1
                                     Text {

@@ -32,11 +32,10 @@ Item {
         height: 1
         color: Theme.pink
         opacity: clock.mini ? 0 : 1
+        visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: Theme.unfoldMs } }
+        // steps once a second with the text: a 900 ms ease here kept the bar
+        // surface redrawing at 60 fps for 90 % of every second
         width: txt.width * sys.seconds / 59
-        Behavior on width {
-            enabled: sys.seconds !== 0
-            NumberAnimation { duration: 900; easing.type: Easing.Linear }
-        }
     }
 }

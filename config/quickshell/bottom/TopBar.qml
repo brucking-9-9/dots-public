@@ -22,12 +22,14 @@ import "services"
 //   * workspaces   — this output's niri workspaces (\u{F0BAF} active,  occupied,
 //                     empty); click focuses, wheel moves up/down.
 //   * clock        — HH:mm, click toggles the long date form.
-//   * right pill   — bluetooth (name of the connected device; click toggles
-//                    the radio via toggle_bluetooth, right-click bluetoothctl),
+//   * right pill   — bluetooth (name of the connected device; click opens
+//                    the control panel's Bluetooth page, where the on/off
+//                    switch lives; right-click bluetoothctl),
 //                    volume and backlight (icon, hover slides out the slider,
 //                    wheel steps 2 %, click mutes, right-click pwvucontrol),
 //                    network (icon by the default route's device, wifi
-//                    tooltip, right-click menu), the system tray (nm-applet…).
+//                    tooltip, click opens the control panel's internet page,
+//                    right-click menu), the system tray (nm-applet…).
 //   * right drawer — ‹ reveals memory and core temperature.
 //
 // Drawer and clock state persist in ~/.local/state/quickshell-bottom/top.json.
@@ -38,11 +40,37 @@ PanelWindow {
     screen: modelData
     readonly property string outputName: screen ? screen.name : ""
 
+    // ── auto-hide for edge-to-edge windows (2026-11-20) ──────────────────
+    // Hidden while this output's focused window fills the screen width:
+    // niri's maximize-window-to-edges (Firefox opens that way; Mod+Ctrl+F
+    // toggles it for any window) or fullscreen. A Mod+F column is 2×gaps
+    // narrower, so it keeps the bar. Hiding drops the exclusive zone and
+    // niri grows the window to full height; focusing anything else brings
+    // the bar back. `qs ipc -c bottom call top autohide` turns it off/on.
+    // Reads modelData (the output), not this window's `screen`/outputName:
+    // those re-evaluate when `visible` flips and made a binding loop.
+    property bool autoHide: true
+    // A focused floating window, or no focused window at all (a layer-shell
+    // overlay such as spotify-mini on Mod+M has keyboard focus), doesn't
+    // change it: the bar follows the last focused tiled window instead
+    // (Niri.lastTiledId).
+    readonly property bool edgeHidden: {
+        const out = modelData;
+        if (!autoHide || !out) return false;
+        let w = Niri.windows.find(w => w.is_focused);
+        if (!w || w.is_floating) w = Niri.windows.find(x => x.id === Niri.lastTiledId);
+        if (!w || w.is_floating || !w.layout || !w.layout.tile_size) return false;
+        const ws = Niri.workspaces.find(x => x.id === w.workspace_id);
+        if (!ws || ws.output !== out.name || !ws.is_active) return false;
+        return w.layout.tile_size[0] >= out.width - 1;
+    }
+    visible: !edgeHidden
+
     anchors { top: true; left: true; right: true }
     margins { top: Theme.topMargin; bottom: Theme.topMargin }
     implicitHeight: Theme.topH
     exclusionMode: ExclusionMode.Normal
-    exclusiveZone: Theme.topH   // niri adds margins.top itself → 25, as waybar's auto zone was
+    exclusiveZone: edgeHidden ? 0 : Theme.topH   // niri adds margins.top itself → 25, as waybar's auto zone was
     color: "transparent"
     WlrLayershell.namespace: "qs-top"
     WlrLayershell.layer: WlrLayer.Top
@@ -216,7 +244,7 @@ PanelWindow {
             TopModule {   // bluetooth
                 id: btMod
                 tip: bar.btTip
-                onClicked: b => b === Qt.RightButton ? Niri.spawn(["kitty", "-e", "bluetoothctl"]) : Niri.spawn([Quickshell.env("HOME") + "/.local/bin/toggle_bluetooth"])   // ~/.local/bin is not on niri's PATH
+                onClicked: b => b === Qt.RightButton ? Niri.spawn(["kitty", "-e", "bluetoothctl"]) : TopUi.openControls("bluetooth", bar.screen)   // on/off lives on that page
                 TopText { text: bar.btText }
             }
             Item {   // group/group-volume: icon + slider on hover (450 ms reveal, 600 ms slide)
@@ -275,7 +303,7 @@ PanelWindow {
                 // the config's one tooltip-format applies to every state (ethernet has no essid/frequency)
                 tip: !Net.up ? "" : (Net.wifi ? Net.essid : "") + "\n\nFrequency: " + (Net.wifi ? Net.freqGHz.toFixed(1) : "0.0") + "GHz\nStrength: " + (Net.wifi ? Net.strengthDbm : 0) + "%\n\n"
                     + Net.pow(Net.upBps, "B/s") + " \u{F062} \u{F063} " + Net.pow(Net.downBps, "B/s")
-                onClicked: b => { if (b === Qt.RightButton) TopUi.openMenu(netMod, [
+                onClicked: b => { if (b !== Qt.RightButton) TopUi.openControls("internet", bar.screen); else TopUi.openMenu(netMod, [
                     { label: "Disconnect", run: () => Net.setWifi(false) },
                     { label: "Connect", run: () => Net.setWifi(true) },
                     { label: "nmtui", run: () => Niri.spawn(["kitty", "-e", "nmtui"]) },

@@ -8,8 +8,12 @@ import Quickshell.Services.Notifications
 // (mako is retired). `live` = notifications still open, `popups` = the ones
 // shown top-right by NotifPopups.qml (newest first, at most maxPopups),
 // `history` = what was closed, listed under ✉ until cleared (tap re-shows).
-// dnd hides popups (still counted and listed), silent drops the chime; both
-// persist with the history in ~/.local/state/quickshell-bottom/notif.json.
+// dnd hides popups (still counted and listed) except criticals (urgency 2),
+// silent drops the chime; both persist with the history in
+// ~/.local/state/quickshell-bottom/notif.json. dnd is on in quiet hours
+// (Config.quietHours, 23-08 like mbp13's companion and nixin's toast) or as
+// toggled by hand; a manual on/off holds until the schedule next flips, like
+// a dragged night light (dndMode scheduled|on|off, dndUntil).
 // Entries are plain snapshots {key, id, app, summary, body, urgency 0-2, icon,
 // image, time, actions [{id, text}], timeout ms (0 = sticky), deadline (ms
 // epoch, 0 = sticky), win, desktop, n} where win is the sender's niri window
@@ -28,8 +32,15 @@ Singleton {
     property var popups: []
     property var closing: []     // keys sliding out (NotifPopups animates, flush removes)
     property var history: []
-    property bool dnd: false
+    property string dndMode: "scheduled"   // scheduled | on | off
+    property real dndUntil: 0              // ms epoch a manual mode lapses at; 0 = never (no schedule)
+    readonly property bool dnd: dndAt(clock.date)
+    // the list header's note: "quiet till 8:00" / "dnd" / "quiet off till 8:00" / ""
+    readonly property string dndNote: dndMode === "on" ? "dnd"
+        : dndMode === "off" ? "quiet off till " + Qt.formatTime(new Date(dndUntil), "H:mm")
+        : dnd ? "quiet till " + Qt.formatTime(new Date(nextChange(clock.date.getTime())), "H:mm") : ""
     property bool silent: false
+    property bool loaded: false   // notif.json read (or absent): no save() before, it would drop the history
     property bool clearing: false
     readonly property int pending: live.length + history.length
     readonly property int maxPopups: 5
@@ -77,6 +88,50 @@ Singleton {
                  desktop: String(n.desktopEntry || ""), n: n };
     }
 
+    // dnd coming on (by hand or at 23:00) clears the cards, a critical stays.
+    // Saved for the companion too: feed.py reads notif.json's `dnd`.
+    onDndChanged: {
+        if (dnd) for (const p of popups.slice()) if (p.urgency < 2) unpop(p.key);
+        Qt.callLater(save);
+    }
+    SystemClock { id: clock; precision: SystemClock.Minutes; onDateChanged: root.lapse() }
+
+    // nixin's reading of H-H (local time): 23-8 wraps midnight, 8-8 is never
+    function quietAt(d) {
+        const m = /^(\d{1,2})-(\d{1,2})$/.exec(Config.quietHours);
+        if (!m) return false;
+        const a = Number(m[1]), b = Number(m[2]), h = d.getHours();
+        return a > b ? (h >= a || h < b) : (h >= a && h < b);
+    }
+    // the next top of the hour where quiet hours start or end; 0 = they never do
+    function nextChange(ms) {
+        const q = quietAt(new Date(ms));
+        const d = new Date(ms);
+        d.setMinutes(0, 0, 0);
+        for (let i = 0; i < 24; i++) {
+            d.setHours(d.getHours() + 1);
+            if (quietAt(d) !== q) return d.getTime();
+        }
+        return 0;
+    }
+    function dndAt(d) { return dndMode === "scheduled" ? quietAt(d) : dndMode === "on"; }
+    // add()/refresh() ask the wall clock: the minute tick lags up to a minute
+    // after a resume, when apps reconnect and notify in a burst
+    function dndNow() { lapse(); return dndAt(new Date()); }
+    function lapse() {
+        if (dndMode === "scheduled" || dndUntil <= 0 || Date.now() < dndUntil) return;
+        dndMode = "scheduled";
+        dndUntil = 0;
+        Qt.callLater(save);
+    }
+    // by hand: the opposite of the schedule holds until its next flip; the
+    // same as the schedule is just the schedule
+    function setDnd(on) {
+        const now = Date.now();
+        if (on === quietAt(new Date(now))) { dndMode = "scheduled"; dndUntil = 0; }
+        else { dndMode = on ? "on" : "off"; dndUntil = nextChange(now); }
+    }
+
     function add(n, quiet) {
         const e = entry(n);
         live = [e].concat(live.filter(x => x.id !== e.id));
@@ -85,7 +140,7 @@ Singleton {
         const dirty = () => root.markDirty(e.id);
         for (const s of [n.summaryChanged, n.bodyChanged, n.actionsChanged, n.imageChanged, n.appIconChanged,
                          n.appNameChanged, n.hintsChanged, n.urgencyChanged, n.expireTimeoutChanged]) if (s) s.connect(dirty);
-        if (quiet || dnd) return;
+        if (quiet || (e.urgency < 2 && dndNow())) return;   // a critical pops (and chimes) through dnd
         popups = [e].concat(popups.filter(x => x.id !== e.id)).slice(0, maxPopups);
         if (!silent && e.urgency > 0) chime();
     }
@@ -110,7 +165,7 @@ Singleton {
         const e = Object.assign(entry(old.n), { key: old.key });
         live = live.map(x => x.id === id ? e : x);
         if (popups.some(x => x.key === e.key)) popups = popups.map(x => x.key === e.key ? e : x);
-        else if (!dnd) popups = [e].concat(popups).slice(0, maxPopups);
+        else if (e.urgency === 2 || !dndNow()) popups = [e].concat(popups).slice(0, maxPopups);
     }
 
     // hovering a card freezes its timeout: hold(key, true) notes when,
@@ -213,11 +268,7 @@ Singleton {
         popups = [p].concat(popups).slice(0, maxPopups);
     }
 
-    function toggleDnd() {
-        dnd = !dnd;
-        if (dnd) for (const p of popups.slice()) unpop(p.key);
-        save();
-    }
+    function toggleDnd() { setDnd(!dndNow()); Qt.callLater(save); }
     function toggleSilent() { silent = !silent; save(); }
 
     function chime() {
@@ -229,19 +280,34 @@ Singleton {
         path: Config.home + "/.local/state/quickshell-bottom/notif.json"
         printErrors: false
         onLoaded: {
-            root.dnd = !!adapter.dnd;
+            // a file from before quiet hours has only the manual flag
+            if (["scheduled", "on", "off"].includes(adapter.dndMode)) {
+                root.dndMode = adapter.dndMode;
+                root.dndUntil = adapter.dndUntil;
+            } else root.setDnd(!!adapter.dnd);
             root.silent = !!adapter.silent;
-            root.history = Array.isArray(adapter.history) ? adapter.history : [];
+            // a JSON array comes back array-like, not an Array (quickshell 0.3.2):
+            // Array.isArray was false, so every start emptied the history
+            const h = adapter.history;
+            root.history = h && typeof h.length === "number" ? Array.from(h) : [];
+            root.loaded = true;
+            root.lapse();
         }
+        onLoadFailed: root.loaded = true
         JsonAdapter {
             id: adapter
-            property bool dnd: false
+            property bool dnd: false          // the effective state, for feed.py
+            property string dndMode: ""
+            property real dndUntil: 0
             property bool silent: false
             property var history: []
         }
     }
     function save() {
+        if (!loaded) return;
         adapter.dnd = dnd;
+        adapter.dndMode = dndMode;
+        adapter.dndUntil = dndUntil;
         adapter.silent = silent;
         adapter.history = history;
         file.writeAdapter();

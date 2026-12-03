@@ -33,5 +33,7 @@ Singleton {
             }
         }
     }
-    Timer { interval: 5000; running: true; repeat: true; onTriggered: root.refresh() }
+    // slow poll for changes made elsewhere (ppd CLI, other tools); power-cycle
+    // itself pokes `qs ipc -c bottom call top refresh` after a flip
+    Timer { interval: 60000; running: true; repeat: true; onTriggered: root.refresh() }
 }

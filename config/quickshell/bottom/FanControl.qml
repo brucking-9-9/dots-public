@@ -24,7 +24,7 @@ Item {
     Behavior on width { NumberAnimation { duration: Theme.unfoldMs; easing.type: Easing.OutCubic } }
 
     readonly property bool hot: hh.hovered
-    readonly property color tone: Fans.quiet ? Theme.dim : Fans.manual ? Theme.pink : (hot ? Theme.fg : Theme.dim2)
+    readonly property color tone: Fans.quiet ? Theme.dim : Fans.manual ? Theme.alert : (hot ? Theme.fg : Theme.dim2)
 
     TextMetrics { id: widest; font: label.font; text: "100% 6.8k" }
 
@@ -49,8 +49,13 @@ Item {
         readonly property int pauseMs: Math.round(900 - 820 * f)
         property var angles: [0, 0, 0]
         property int next: 0      // ring the next frame turns
+        // Every step re-renders the masked ring layers and the whole bar
+        // surface: spin only where it's seen (the ControlPanel copy is hidden
+        // with the panel), and let the mini glyph rest at idle rpm unless the
+        // fans are pinned or it's hovered.
         Timer {
-            running: Fans.ok && Fans.rpm > 0 && !Fans.quiet
+            running: fc.visible && Fans.ok && Fans.rpm > 0 && !Fans.quiet
+                && (!fc.mini || Fans.manual || fc.hot || spinner.f >= 0.25)
             repeat: true
             interval: spinner.next === 0 ? spinner.pauseMs : spinner.waveMs
             onTriggered: {
@@ -128,7 +133,7 @@ Item {
         x: fc.glyphW + 4
         anchors.verticalCenter: parent.verticalCenter
         text: "MAX"
-        color: Theme.pink
+        color: Theme.alert
         font.family: Theme.font
         font.pixelSize: Theme.fontSize - 1
         font.bold: true

@@ -3,7 +3,8 @@ import "services"
 
 // Skewed thumbnail strip above the panel. Hover = live preview through awww,
 // click = set (and remember), Esc / click outside = restore. Subfolders of
-// the wallpaper dir are tabs along the top (Wallpapers.folders).
+// the wallpaper dir are tabs along the top (Wallpapers.folders); the selected
+// tab's nested folders follow as narrower chips (Wallpapers.subfolders).
 Item {
     id: strip
     property bool open: false
@@ -44,6 +45,25 @@ Item {
                 required property var modelData
                 label: Wallpapers.folderLabel(modelData.name) + " " + modelData.count
                 mini: true
+                selected: modelData.name === Wallpapers.tab
+                onClicked: Wallpapers.selectFolder(modelData.name)
+            }
+        }
+        // the selected tab's subfolders ("▸ all" = the whole tab again)
+        Rectangle { width: 1; height: 14; color: Theme.sel; anchors.verticalCenter: parent.verticalCenter; visible: Wallpapers.subfolders.length > 0 }
+        Chip {
+            label: "\u25b8 all"
+            mini: true
+            shown: Wallpapers.subfolders.length > 0
+            selected: Wallpapers.folder === Wallpapers.tab
+            onClicked: Wallpapers.selectFolder(Wallpapers.tab)
+        }
+        Repeater {
+            model: Wallpapers.subfolders
+            Chip {
+                required property var modelData
+                label: Wallpapers.folderLabel(modelData.name.slice(Wallpapers.tab.length + 1)) + " " + modelData.count
+                mini: true
                 selected: modelData.name === Wallpapers.folder
                 onClicked: Wallpapers.selectFolder(modelData.name)
             }
@@ -55,6 +75,24 @@ Item {
             mini: true
             selected: Theme.follow
             onClicked: Theme.toggleFollow()
+        }
+        // Dynamic pairs: force the Dark/Light member (lit = Dark), like the sys
+        // island's \u25d1; the next phase change resumes the schedule
+        Chip {
+            label: (Wallpapers.wantDark ? "\u25d1" : "\u25d0") + " dark"
+            mini: true
+            shown: Wallpapers.tabHasPairs
+            selected: Wallpapers.wantDark
+            onClicked: Wallpapers.toggleDark()
+        }
+        // the clip playing or still (lit = playing); default by power, a
+        // click overrides it until the power source flips. Only where clips show.
+        Chip {
+            label: "\u25b6 play"
+            mini: true
+            shown: Wallpapers.visibleFiles.some(p => Wallpapers.video(p))
+            selected: Wallpapers.videoPlays
+            onClicked: Wallpapers.toggleVideo()
         }
     }
 

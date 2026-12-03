@@ -2,7 +2,8 @@ import QtQuick
 
 // waybar's clock tooltip: the year calendar (`mode: year`, 3 months per row,
 // week numbers on the right) in the config's colours — months #acb0d0,
-// weeks #7aa2f7, weekdays #e0af68, days #acb0d0, today #41a6b5 underlined —
+// weeks Theme.purple, weekdays #e0af68, days #acb0d0, today Theme.cyan
+// underlined (those two follow the wallpaper accent; waybar had #7aa2f7 / #41a6b5) —
 // as <tt><small> text. Non-breaking spaces keep the columns in rich text.
 Grid {
     id: cal
@@ -11,6 +12,9 @@ Grid {
     rowSpacing: 8
     property date today: new Date()
     readonly property string sp: " "
+    // read inside month(), so the text bindings re-run when the accent changes
+    readonly property string todayC: "" + Theme.cyan
+    readonly property string weekC: "" + Theme.purple
 
     function pad(s, n) { while (s.length < n) s += sp; return s; }
     function isoWeek(d) {
@@ -32,10 +36,10 @@ Grid {
                 if (d < 1 || d > last) { row += sp + sp + sp; continue; }
                 const s = (d < 10 ? sp : "") + d;
                 const isToday = y === today.getFullYear() && m === today.getMonth() && d === today.getDate();
-                row += (isToday ? '<font color="#41a6b5"><b><u>' + s + '</u></b></font>' : '<font color="#acb0d0"><b>' + s + '</b></font>') + sp;
+                row += (isToday ? '<font color="' + todayC + '"><b><u>' + s + '</u></b></font>' : '<font color="#acb0d0"><b>' + s + '</b></font>') + sp;
                 if (!wk) wk = isoWeek(new Date(y, m, d));
             }
-            lines.push(row + sp + '<font color="#7aa2f7"><b>W' + wk + '</b></font>');
+            lines.push(row + sp + '<font color="' + weekC + '"><b>W' + wk + '</b></font>');
         }
         return lines.join("<br>");
     }
